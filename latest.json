@@ -1,7 +1,7 @@
 {
-  "code": 7,
-  "name": "1.5",
-  "what": "Stop numbers everywhere, updates from inside the app, and one screen for \"I'm on this bus, get me there\".",
-  "size": 374814,
-  "sha256": "374ff554b151763e8804b78789f4d0caf002504fdb4fa5dbbc7906f858caf8fe"
+  "code": 8,
+  "name": "1.6",
+  "what": "See the next times of a bus at your stop, and star it to keep it on the first screen. A ride now comes back by itself if the phone closes the app.",
+  "size": 395294,
+  "sha256": "884c6b24e78dacf7bb0de8a4d5b3f315b883743da6726bff5c5f558cf6611254"
 }
