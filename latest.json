@@ -1,7 +1,7 @@
 {
-  "code": 8,
-  "name": "1.6",
-  "what": "See the next times of a bus at your stop, and star it to keep it on the first screen. A ride now comes back by itself if the phone closes the app.",
-  "size": 395294,
-  "sha256": "884c6b24e78dacf7bb0de8a4d5b3f315b883743da6726bff5c5f558cf6611254"
+  "code": 9,
+  "name": "1.7",
+  "what": "Choose the least walking, the fewest changes or the safest route. Warns sooner when a late bus puts your trip at risk, with a better way. Swipe through the steps of a ride. You can update during a ride.",
+  "size": 419870,
+  "sha256": "462f88bad13888b57dd6cbdc725c6f2d073e84d0bef2a492d694346d8d867266"
 }
