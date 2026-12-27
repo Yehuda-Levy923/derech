@@ -301,7 +301,7 @@ public class Renew extends BroadcastReceiver {
         if (activity.getPackageManager().canRequestPackageInstalls()) {
             startUpdate(activity);
         } else {
-            problem = "Android needs that OK before Derech can update itself. Without it, use the browser";
+            problem = "Derech can't update itself without that permission. Use the browser instead";
             notifyChanged();
         }
     }

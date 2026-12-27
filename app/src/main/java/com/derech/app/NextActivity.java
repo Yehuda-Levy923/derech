@@ -422,8 +422,7 @@ public class NextActivity extends BaseActivity {
                     ui.body(
                             query.length() > 0
                                     ? "No bus matches."
-                                    : "Type the number of the bus. With your location on,"
-                                            + " the nearest stop is picked for you."),
+                                    : "Type the bus's number. With location on, the nearest stop is picked for you."),
                     16,
                     20,
                     16,
@@ -589,11 +588,7 @@ public class NextActivity extends BaseActivity {
             TextView change = ui.iconButton(
                     on ? "★" : "☆", on ? "Take it off the first screen" : "Keep it on the first screen", view -> {
                         Prefs.setStarred(this, "pair", id, !on);
-                        Ui.toast(
-                                this,
-                                on
-                                        ? "Taken off the first screen"
-                                        : "Kept: it's on the first screen now, with its next times");
+                        Ui.toast(this, on ? "Taken off the first screen" : "Now on the first screen");
                         renderTimes();
                     });
             change.setTextColor(on ? ui.ACCENT : ui.INK);
@@ -677,7 +672,7 @@ public class NextActivity extends BaseActivity {
                     ui.fillWidth(16, 4, 16, 14));
             results.addView(ui.divider());
         }
-        results.addView(ui.pad(ui.small("● Live means the bus is reporting. ○ is the timetable only."), 16, 12, 16, 0));
+        results.addView(ui.pad(ui.small("● live     ○ timetable only"), 16, 12, 16, 0));
     }
 
     static View boardRow(BaseActivity host, LineAtStop board) {

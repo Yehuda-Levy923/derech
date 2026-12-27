@@ -29,9 +29,9 @@ final class Fares {
         "For free travel, or a pass that covers everything"
     };
 
-    private static final double[] BUS_BANDS_KM = {15, 40, 120, 225};
-    private static final double[] TRAIN_BANDS_KM = {15, 40, 75, 120};
-    private static final int FREE_CHANGE_SECONDS = 90 * 60;
+    static final double[] BUS_BANDS_KM = {15, 40, 120, 225};
+    static final double[] TRAIN_BANDS_KM = {15, 40, 75, 120};
+    static final int FREE_CHANGE_SECONDS = 90 * 60;
 
     // The Ministry's price list of December 2026, for timetables imported without one. New prices are
     // due on 25 January 2027.
@@ -76,6 +76,11 @@ final class Fares {
         final boolean[] isTrain;
         // False if a ride is so close to the edge of a distance band that it may cost more or less.
         boolean exact = true;
+        // When the free change ends after the last ride, or 0.
+        long freeUntil;
+        // Where a train journey still going on after the last ride began, or -1, and its price.
+        int trainFrom = -1;
+        int trainPrice;
 
         Price(int legs) {
             byLeg = new int[legs];
@@ -91,27 +96,40 @@ final class Fares {
         }
 
         int of(int leg, int profile) {
-            switch (profile) {
-                case HALF:
-                    return Math.round(byLeg[leg] / 2f);
-                case STUDENT:
-                    return Math.round(byLeg[leg] * 2 / 3f);
-                case PASS:
-                    return isTrain[leg] ? byLeg[leg] : 0;
-                default:
-                    return byLeg[leg];
-            }
+            return discounted(byLeg[leg], isTrain[leg], profile);
         }
+    }
+
+    static int discounted(int price, boolean isTrain, int profile) {
+        switch (profile) {
+            case HALF:
+                return Math.round(price / 2f);
+            case STUDENT:
+                return Math.round(price * 2 / 3f);
+            case PASS:
+                return isTrain ? price : 0;
+            default:
+                return price;
+        }
+    }
+
+    static Fares of(Timetable timetable) {
+        return timetable.fares == null ? BUILT_IN : timetable.fares;
     }
 
     /** Returns null for a trip that has no rides, or that starts in the middle of one. */
     static Price priceOf(Timetable timetable, Trip trip) {
-        if (trip.rideCount() == 0 || trip.startStop >= 0) {
-            return null;
-        }
-        Fares fares = timetable.fares == null ? BUILT_IN : timetable.fares;
+        return trip.rideCount() == 0 || trip.startStop >= 0 ? null : priceOf(timetable, trip, 0);
+    }
+
+    /**
+     * Prices the rides of any trip.
+     *
+     * @param freeUntil when a free change from an earlier ride ends, or 0
+     */
+    static Price priceOf(Timetable timetable, Trip trip, long freeUntil) {
+        Fares fares = of(timetable);
         Price price = new Price(trip.legs.size());
-        long freeUntil = 0;
         int trainStart = -1;
         for (int i = 0; i < trip.legs.size(); i++) {
             Trip.Leg leg = trip.legs.get(i);
@@ -128,8 +146,7 @@ final class Fares {
                 freeUntil = 0;
             } else {
                 int cost = fares.busPrice(timetable, route, leg.fromStop, leg.toStop, price);
-                boolean isShort = cost == fares.busPrices[0] || cost == fares.eilatPrices[0];
-                if (!isShort) {
+                if (!fares.isShortRide(cost)) {
                     freeUntil = 0;
                 } else if (leg.from <= freeUntil) {
                     cost = 0;
@@ -141,7 +158,24 @@ final class Fares {
             }
             price.exact &= fares != BUILT_IN || leg.day < BUILT_IN_UNTIL;
         }
+        price.freeUntil = freeUntil;
+        if (trainStart >= 0) {
+            price.trainFrom = trip.legs.get(trainStart).fromStop;
+            price.trainPrice = price.byLeg[trainStart];
+        }
         return price;
+    }
+
+    /** When the free change ends after the first rides of a trip, or 0. */
+    static long freeUntilAfter(Timetable timetable, Trip trip, int rides) {
+        Trip soFar = new Trip();
+        soFar.legs.addAll(trip.rides().subList(0, rides));
+        return priceOf(timetable, soFar, 0).freeUntil;
+    }
+
+    /** Whether a price is that of a ride with a free change. */
+    boolean isShortRide(int price) {
+        return price == busPrices[0] || price == eilatPrices[0];
     }
 
     private int busPrice(Timetable timetable, int route, int from, int to, Price price) {
@@ -186,7 +220,7 @@ final class Fares {
     }
 
     /** Eilat and the villages beside it, but not the stops in the hills to the west. */
-    private static boolean isNearEilat(Timetable timetable, int stop) {
+    static boolean isNearEilat(Timetable timetable, int stop) {
         int lat = timetable.stopLat[stop];
         return lat < 29600000 || lat < 29712000 && timetable.stopLon[stop] > 34950000;
     }
@@ -201,18 +235,20 @@ final class Fares {
         return (price.exact ? "" : "about ") + format(price.total(profile));
     }
 
-    /** How much more a trip costs than another, in agorot, or 0 if either is unknown. */
-    static int difference(Context context, Timetable timetable, Trip trip, Trip other) {
+    /** For example "₪6.50 less" or "about ₪8 more". Empty if there is no difference, or it isn't known. */
+    static String describeDifference(Context context, Timetable timetable, Trip trip, Trip other) {
         int profile = Prefs.fareProfile(context);
-        if (profile == HIDDEN) {
-            return 0;
+        if (profile == HIDDEN || trip.startStop >= 0 || other.startStop >= 0) {
+            return "";
         }
-        Price price = priceOf(timetable, trip);
-        Price otherPrice = priceOf(timetable, other);
-        if (price == null && trip.rideCount() > 0 || otherPrice == null && other.rideCount() > 0) {
-            return 0;
-        }
-        return (price == null ? 0 : price.total(profile)) - (otherPrice == null ? 0 : otherPrice.total(profile));
+        Price price = priceOf(timetable, trip, 0);
+        Price otherPrice = priceOf(timetable, other, 0);
+        int more = price.total(profile) - otherPrice.total(profile);
+        return more == 0
+                ? ""
+                : (price.exact && otherPrice.exact ? "" : "about ")
+                        + format(Math.abs(more))
+                        + (more > 0 ? " more" : " less");
     }
 
     static String format(int agorot) {

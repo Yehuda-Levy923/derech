@@ -222,12 +222,10 @@ public class LineActivity extends BaseActivity {
             inRow++;
         }
         if (!departures.isEmpty()) {
-            String note = departures.size() + " departures. Tap one to see every stop.";
-            note += hasLive
-                    ? " Green ● is live, with the live time under the scheduled one. The rest are scheduled only."
-                    : " All of these are scheduled only: nothing is live for them now.";
+            String note = departures.size() + " departures. Tap one for its stops.";
+            note += hasLive ? " ● is live, the rest are from the timetable." : " None are live now.";
             if (odd) {
-                note += " * drives a different route or starts somewhere else.";
+                note += " * goes a different way.";
             }
             page.addView(ui.pad(ui.small(note), 16, 12, 16, 0));
         }

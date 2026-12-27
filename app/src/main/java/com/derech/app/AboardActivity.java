@@ -291,7 +291,7 @@ public class AboardActivity extends BaseActivity {
                     ui.body(
                             LocationTracker.isAllowed(this)
                                     ? "Finding the buses where you are… Or type the number."
-                                    : "Without your location, type the number of the bus."),
+                                    : "Type the number of the bus."),
                     16,
                     16,
                     16,
@@ -370,7 +370,7 @@ public class AboardActivity extends BaseActivity {
             page.addView(ui.pad(
                     ui.body(
                             renderedState.length() == 0
-                                    ? "No bus should be right here now. Type the number of yours."
+                                    ? "No bus is due here now. Type your bus's number."
                                     : "No " + renderedState + " is on the road now."),
                     16,
                     16,

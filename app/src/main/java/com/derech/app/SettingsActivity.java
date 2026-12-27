@@ -2,6 +2,7 @@ package com.derech.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -15,28 +16,42 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-/** The settings screen. */
+/**
+ * The settings, on a few pages: what people change now and then comes first, and what they set once
+ * is a tap further.
+ */
 public class SettingsActivity extends Activity {
+    static final int MAIN = 0;
+    static final int MORE = 1;
+    static final int TIMETABLE = 2;
+    static final int ABOUT = 3;
+    private static final String[] TITLES = {"Settings", "More settings", "Timetable", "About Derech"};
+
+    private int page;
     private Ui ui;
     private LinearLayout content;
 
     private boolean started;
     private boolean wasUpdating;
 
+    static void open(Context context, int page) {
+        context.startActivity(new Intent(context, SettingsActivity.class).putExtra("page", page));
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         ui = new Ui(this);
-        Ui.Page screen = ui.screen(this, "Settings");
+        page = getIntent().getIntExtra("page", MAIN);
+        Ui.Page screen = ui.screen(this, TITLES[page]);
         content = screen.list;
-        render();
     }
 
     private final Runnable refreshLoop = new Runnable() {
         @Override
         public void run() {
             if (started) {
-                if (TimetableUpdater.running || wasUpdating) {
+                if (page == TIMETABLE && (TimetableUpdater.running || wasUpdating)) {
                     wasUpdating = TimetableUpdater.running;
                     render();
                 }
@@ -55,6 +70,7 @@ public class SettingsActivity extends Activity {
             }
         };
         Renew.onReturn(this);
+        render();
         Ui.showPendingToast(this);
         AppData.MAIN_THREAD.post(refreshLoop);
     }
@@ -67,191 +83,185 @@ public class SettingsActivity extends Activity {
 
     private void render() {
         content.removeAllViews();
-        View fresh = Renew.statusRow(this, ui);
-        if (fresh != null) {
-            content.addView(fresh, ui.fillWidth(16, 10, 16, 0));
+        switch (page) {
+            case MORE:
+                renderMore();
+                break;
+            case TIMETABLE:
+                renderTimetable();
+                break;
+            case ABOUT:
+                renderAbout();
+                break;
+            default:
+                renderMain();
         }
+    }
+
+    private void renderMain() {
+        View update = Renew.statusRow(this, ui);
+        if (update != null) {
+            content.addView(update, ui.fillWidth(16, 10, 16, 6));
+        }
+        addAimRow();
+        int[] metres = {300, 500, 1000, 1500, 2000};
+        addChoice(
+                "Longest walk",
+                walkLabel(Prefs.maxWalk(this)),
+                metres,
+                Prefs.maxWalk(this),
+                this::walkLabel,
+                choice -> Prefs.maxWalk(this, choice));
+        addSwitch("Use trains", null, Prefs.useTrains(this), (button, on) -> Prefs.useTrains(this, on));
+        addRow("More settings", null, view -> open(this, MORE));
+        if (Renew.baseUrl.length() > 0 && update == null) {
+            addRow("Check for a new version", "You have " + Renew.installedName(this), view -> checkForUpdate());
+        }
+        addRow("About Derech", null, view -> open(this, ABOUT));
+    }
+
+    private void addAimRow() {
+        boolean showsPrices = Prefs.fareProfile(this) != Fares.HIDDEN;
+        IntList aims = new IntList(Planner.AIMS);
+        for (int aim : RouteAims.ORDER) {
+            if (aim != Planner.CHEAP || showsPrices) {
+                aims.add(aim);
+            }
+        }
+        addChoice(
+                "Usual route",
+                RouteAims.NAME[Prefs.aim(this)],
+                aims.trim(),
+                Prefs.aim(this),
+                aim -> RouteAims.NAME[aim] + "\n" + RouteAims.DESCRIPTION[aim],
+                aim -> Prefs.aim(this, aim));
+    }
+
+    private void checkForUpdate() {
+        Renew.checkForUpdate(this, true, message -> {
+            if (Renew.availableRelease(this) == null) {
+                Ui.toast(this, message);
+            } else {
+                render();
+                scrollToTop();
+            }
+        });
+    }
+
+    /** What people set once. */
+    private void renderMore() {
         content.addView(ui.sectionHeader("Routes"));
-        addRow(
-                "Usual kind of route",
-                RouteAims.NAME[Prefs.aim(this)] + ". " + RouteAims.DESCRIPTION[Prefs.aim(this)],
-                view -> {
-                    String[] names = new String[5];
-                    for (int i = 0; i < 5; i++) {
-                        names[i] = RouteAims.NAME[i] + "\n" + RouteAims.DESCRIPTION[i];
-                    }
-                    showChoices("Usual kind of route", names, Prefs.aim(this), choice -> Prefs.aim(this, choice));
-                });
-        int[] walk = {300, 500, 1000, 1500, 2000};
-        addRow("Longest walk", "To, from and between stops: " + walkLabel(Prefs.maxWalk(this)), view -> {
-            String[] names = new String[walk.length];
-            int chosen = 0;
-            for (int i = 0; i < names.length; i++) {
-                names[i] = "Up to " + walkLabel(walk[i]);
-                if (walk[i] == Prefs.maxWalk(this)) {
-                    chosen = i;
-                }
-            }
-            showChoices("Longest walk", names, chosen, choice -> Prefs.maxWalk(this, walk[choice]));
-        });
-        String[] pace = {"Slow", "Normal", "Fast"};
-        addRow(
+        String[] paces = {"Slow", "Normal", "Fast"};
+        addChoice(
                 "Walking pace",
-                pace[Prefs.walkingPace(this)],
-                view -> showChoices(
-                        "Walking pace", pace, Prefs.walkingPace(this), choice -> Prefs.walkingPace(this, choice)));
-        int[] changeChoices = {0, 60, 120, 180, 300, 600};
-        addRow(
+                paces[Prefs.walkingPace(this)],
+                new int[] {0, 1, 2},
+                Prefs.walkingPace(this),
+                pace -> paces[pace],
+                pace -> Prefs.walkingPace(this, pace));
+        addChoice(
                 "Spare time at each change",
-                Prefs.changeSeconds(this) == 0
-                        ? "None: any change that works on paper"
-                        : "At least " + Prefs.changeSeconds(this) / 60 + " min",
-                view -> {
-                    String[] names = new String[changeChoices.length];
-                    int chosen = 0;
-                    for (int i = 0; i < names.length; i++) {
-                        names[i] = changeChoices[i] == 0 ? "None" : changeChoices[i] / 60 + " min";
-                        if (changeChoices[i] == Prefs.changeSeconds(this)) {
-                            chosen = i;
-                        }
-                    }
-                    showChoices(
-                            "Spare time at each change",
-                            names,
-                            chosen,
-                            choice -> Prefs.changeSeconds(this, changeChoices[choice]));
-                });
-        addSwitch(
-                "Use trains",
-                "Israel Railways as well as buses and light rail",
-                Prefs.useTrains(this),
-                (button, on) -> Prefs.useTrains(this, on));
-        int profile = Prefs.fareProfile(this);
-        addRow("Prices", Fares.PROFILE_NAME[profile] + ". " + Fares.PROFILE_DESCRIPTION[profile], view -> {
-            String[] names = new String[Fares.PROFILE_NAME.length];
-            for (int i = 0; i < names.length; i++) {
-                names[i] = Fares.PROFILE_NAME[i] + "\n" + Fares.PROFILE_DESCRIPTION[i];
-            }
-            showChoices("What you pay", names, profile, choice -> Prefs.fareProfile(this, choice));
-        });
-        addSwitch(
-                "Real footpaths between stops",
-                "Times each change by the streets, from OpenStreetMap. Only the two stops are sent,"
-                        + " never where you are or where you're going",
-                Prefs.useFootpaths(this),
-                (button, on) -> Prefs.useFootpaths(this, on));
+                minutesLabel(Prefs.changeSeconds(this)),
+                new int[] {0, 60, 120, 180, 300, 600},
+                Prefs.changeSeconds(this),
+                SettingsActivity::minutesLabel,
+                seconds -> Prefs.changeSeconds(this, seconds));
+        addChoice(
+                "Prices",
+                Fares.PROFILE_NAME[Prefs.fareProfile(this)],
+                new int[] {Fares.FULL, Fares.HALF, Fares.STUDENT, Fares.PASS, Fares.HIDDEN},
+                Prefs.fareProfile(this),
+                profile -> Fares.PROFILE_NAME[profile] + "\n" + Fares.PROFILE_DESCRIPTION[profile],
+                profile -> Prefs.fareProfile(this, profile));
         addSwitch(
                 "Trempim",
-                "Says when a ride from a stop on the way would beat the bus, and until when it's"
-                        + " worth trying. Never counted in the arrival time",
+                "Shows where a ride would beat the bus",
                 Prefs.trempEnabled(this),
                 (button, on) -> Prefs.trempEnabled(this, on));
-        content.addView(ui.sectionHeader("Alerts"));
-        int[] early = {0, 120, 300, 600};
-        addRow(
-                "Time to spare at the first stop",
-                Prefs.alertMinutes(this) == 0
-                        ? "None: told to leave at the last moment"
-                        : "Told to leave " + Prefs.alertMinutes(this) / 60 + " min before you have to",
-                view -> {
-                    String[] names = new String[early.length];
-                    int chosen = 0;
-                    for (int i = 0; i < names.length; i++) {
-                        names[i] = early[i] == 0 ? "None" : early[i] / 60 + " min";
-                        if (early[i] == Prefs.alertMinutes(this)) {
-                            chosen = i;
-                        }
-                    }
-                    showChoices(
-                            "Time to spare at the first stop",
-                            names,
-                            chosen,
-                            choice -> Prefs.alertMinutes(this, early[choice]));
-                });
-        Prefs.Place home = Prefs.home(this);
-        Prefs.Place place = Prefs.homeFrom(this);
         addSwitch(
-                "Last way home",
-                home == null
-                        ? "Tells you before the last bus of the day, and before Shabbat and holidays"
-                        : "To "
-                                + home.name
-                                + ", told "
-                                + Names.formatMinutes(Prefs.lastWayHomeLead(this) * 60)
-                                + " before",
-                Prefs.lastWayHomeOn(this),
-                (button, on) -> enableLastWayHome(on));
-        if (home != null) {
-            addRow("Home", home.name + (home.detail.length() > 0 ? ", " + home.detail : ""), view -> choosePlace(1));
-            addRow(
-                    "From",
-                    place.isCurrentLocation ? "Wherever the app last saw you" : place.name,
-                    view -> choosePlace(2));
-            int[] lead = {30, 60, 90, 120, 180};
-            addRow("How long before", Names.formatMinutes(Prefs.lastWayHomeLead(this) * 60), view -> {
-                String[] names = new String[lead.length];
-                int chosen = 0;
-                for (int i = 0; i < names.length; i++) {
-                    names[i] = Names.formatMinutes(lead[i] * 60);
-                    if (lead[i] == Prefs.lastWayHomeLead(this)) {
-                        chosen = i;
-                    }
-                }
-                showChoices("How long before", names, chosen, choice -> {
-                    Prefs.lastWayHomeLead(this, lead[choice]);
-                    Alarms.scheduleLastWayHome(this);
-                });
-            });
-        }
-        UsualDelays usual = AppData.usualDelays;
+                "Real walking paths",
+                "Walks between stops go by the streets",
+                Prefs.useFootpaths(this),
+                (button, on) -> Prefs.useFootpaths(this, on));
+
+        content.addView(ui.sectionHeader("Alerts"));
+        addChoice(
+                "Spare time at the first stop",
+                minutesLabel(Prefs.alertMinutes(this)),
+                new int[] {0, 120, 300, 600},
+                Prefs.alertMinutes(this),
+                SettingsActivity::minutesLabel,
+                seconds -> Prefs.alertMinutes(this, seconds));
+        addLastWayHome();
         addSwitch(
                 "Learn usual delays",
-                "Notes how late lines run, about once an hour. "
-                        + (usual == null || usual.size == 0
-                                ? "Nothing learned yet."
-                                : String.format(
-                                        Locale.US,
-                                        "%,d averages so far, %.1f MB, never more than 3 MB.",
-                                        usual.size,
-                                        usual.size * 9 / 1e6)),
+                "Checks how late buses run, once an hour",
                 Prefs.learnDelays(this),
                 (button, on) -> {
                     AppData.learnDelays(this, on);
                     UpdateJob.scheduleLearning(this);
                 });
-        content.addView(ui.sectionHeader("Names"));
+
+        content.addView(ui.sectionHeader("Stop names"));
         content.addView(
                 ui.segmented(new String[] {"English", "עברית"}, Prefs.hebrew(this) ? 1 : 0, choice -> {
                     Prefs.hebrew(this, choice == 1);
                     render();
                 }),
                 ui.fillWidth(16, 0, 16, 0));
-        content.addView(ui.sectionHeader("Timetable"));
-        Timetable timetable = AppData.timetable;
-        String summary;
+
+        content.addView(ui.sectionHeader("On this phone"));
+        addRow("Timetable", timetableLabel(), view -> open(this, TIMETABLE));
+        addRow("Clear recent places", null, view -> {
+            Prefs.clearRecent(this);
+            Ui.toast(this, "Cleared");
+        });
+    }
+
+    private void addLastWayHome() {
+        addSwitch(
+                "Last way home",
+                "Warns you before the last bus",
+                Prefs.lastWayHomeOn(this),
+                (button, on) -> enableLastWayHome(on));
+        Prefs.Place home = Prefs.home(this);
+        if (home == null) {
+            return;
+        }
+        Prefs.Place from = Prefs.homeFrom(this);
+        addRow("Home", home.name + (home.detail.length() > 0 ? ", " + home.detail : ""), view -> choosePlace(1));
+        addRow("From", from.isCurrentLocation ? "Where you last were" : from.name, view -> choosePlace(2));
+        addChoice(
+                "How long before",
+                Names.formatMinutes(Prefs.lastWayHomeLead(this) * 60),
+                new int[] {30, 60, 90, 120, 180},
+                Prefs.lastWayHomeLead(this),
+                minutes -> Names.formatMinutes(minutes * 60),
+                minutes -> {
+                    Prefs.lastWayHomeLead(this, minutes);
+                    Alarms.scheduleLastWayHome(this);
+                });
+    }
+
+    private static String timetableLabel() {
         if (TimetableUpdater.running) {
-            summary = TimetableUpdater.stage
-                    + (TimetableUpdater.percent > 0 ? ", " + TimetableUpdater.percent + "%" : "");
-        } else if (timetable == null) {
-            summary = "Not downloaded yet";
-        } else {
-            summary = "Covers "
-                    + Names.formatDate(timetable.baseDay + 1, -9)
-                    + " to "
-                    + Names.formatDate(timetable.lastDay(), -9)
-                    + ", "
-                    + String.format(Locale.US, "%,d", timetable.tripStart.length)
-                    + " different trips.";
-            if (timetable.feedModifiedAt > 0) {
-                summary += " Published "
-                        + new SimpleDateFormat("d MMM, H:mm", Locale.ENGLISH).format(new Date(timetable.feedModifiedAt))
-                        + ".";
-            }
+            return TimetableUpdater.stage + (TimetableUpdater.percent > 0 ? ", " + TimetableUpdater.percent + "%" : "");
+        }
+        Timetable timetable = AppData.timetable;
+        return timetable == null ? "Not downloaded yet" : "Times until " + Names.formatDate(timetable.lastDay(), -9);
+    }
+
+    private void renderTimetable() {
+        String summary = timetableLabel();
+        Timetable timetable = AppData.timetable;
+        if (!TimetableUpdater.running && timetable != null && timetable.feedModifiedAt > 0) {
+            summary += ". Published "
+                    + new SimpleDateFormat("d MMM, H:mm", Locale.ENGLISH).format(new Date(timetable.feedModifiedAt));
         }
         if (!TimetableUpdater.running && TimetableUpdater.problem != null) {
-            summary += "\nLast try: " + TimetableUpdater.problem + ".";
+            summary += "\nLast try: " + TimetableUpdater.problem;
         }
-        content.addView(ui.pad(ui.small(summary), 16, 0, 16, 10));
+        content.addView(ui.pad(ui.body(summary), 16, 16, 16, 12));
         content.addView(
                 ui.secondaryButton(TimetableUpdater.running ? "Stop" : "Update now (about 150 MB)", view -> {
                     if (TimetableUpdater.running) {
@@ -269,68 +279,35 @@ public class SettingsActivity extends Activity {
                             300);
                 }),
                 ui.fillWidth(16, 0, 16, 8));
-        addSwitch("Update by itself", "Every other day, on Wi-Fi only", Prefs.autoUpdate(this), (button, on) -> {
+        addSwitch("Update by itself", "Every other day, on Wi-Fi", Prefs.autoUpdate(this), (button, on) -> {
             Prefs.autoUpdate(this, on);
             UpdateJob.schedule(this);
         });
-        addRow("Clear recent places", null, view -> {
-            Prefs.clearRecent(this);
-            Ui.toast(this, "Cleared");
-        });
-        if (Renew.baseUrl.length() > 0) {
-            content.addView(ui.sectionHeader("Derech " + Renew.installedName(this)));
-            if (Renew.availableRelease(this) == null) {
-                addRow(
-                        "Check for a new version",
-                        "Derech looks by itself a few times a day",
-                        view -> Renew.checkForUpdate(this, true, message -> {
-                            if (Renew.availableRelease(this) == null) {
-                                Ui.toast(this, message);
-                            } else {
-                                render();
-                                addTimetableSection();
-                            }
-                        }));
-            }
-        }
-        content.addView(ui.sectionHeader("Where the times come from"));
-        content.addView(ui.pad(
-                ui.small("Timetable: Israel's Ministry of Transport, published nightly.\n\n"
-                        + "Buses' positions: the Ministry's live feed, passed on each"
-                        + " minute by the Public Knowledge Workshop's Open Bus"
-                        + " project.\n\n"
-                        + "Arrival times at a stop, trains included: the Ministry's own"
-                        + " predictions, through curlbus.app.\n\n"
-                        + "Prices: the Ministry's price list, for paying ride by ride. Short"
-                        + " rides within 90 minutes count as one. A price marked \"about\""
-                        + " is close to where a dearer one starts.\n\n"
-                        + "● Live means a bus or train is reporting right now. ○"
-                        + " Scheduled only means nothing is, so go by the timetable"
-                        + " with care. A bus that should be on the road and isn't"
-                        + " reporting gets a warning, with how many of its company's"
-                        + " buses are reporting, so you can judge it. Not reporting is"
-                        + " not the same as cancelled.\n\n"
-                        + "Chances of missing a change are the app's own estimate, from"
-                        + " live times, usual delays and the length of the ride."
-                        + " Jerusalem's light rail, the Carmelit and Haifa's cable car"
-                        + " don't report live at all.\n\n"
-                        + "Footpaths between stops: FOSSGIS's routing server, on"
-                        + " OpenStreetMap data. Other walks, and changes it hasn't"
-                        + " answered for, are estimated: the straight line plus 30%, at"
-                        + " your walking pace.\n\n"
-                        + "Map © OpenStreetMap contributors. Addresses come from your"
-                        + " phone's own lookup.\n\n"
-                        + "Routes are worked out on the phone. No ads, no account,"
-                        + " nothing about you is collected. To show live times the app"
-                        + " asks curlbus.app about the stops you are looking at, and"
-                        + " the routing server about the walk between two stops. A few"
-                        + " times a day it asks GitHub whether there's a newer"
-                        + " Derech."),
-                16,
-                0,
-                16,
-                8));
-        addRow("Fix the map", "A path missing or wrong? Tell OpenStreetMap", view -> {
+    }
+
+    private void renderAbout() {
+        addParagraph(
+                "Live times",
+                "● live: the bus or train is reporting now.\n"
+                        + "○ timetable: it isn't, so it may be late or not come.\n"
+                        + "Jerusalem's light rail, the Carmelit and Haifa's cable car never report.");
+        addParagraph("Prices", "For paying ride by ride. \"About\" means the price could be one step higher or lower.");
+        addParagraph(
+                "Estimates",
+                "The chance of missing a bus comes from live times and usual delays. Walks go by the"
+                        + " streets where those are known. Other walks are the straight line plus 30%.");
+        addParagraph(
+                "Privacy",
+                "No ads and no account, and nothing about you is collected. Routes are worked out on"
+                        + " your phone. Derech asks curlbus.app about the stops you look at, a walking"
+                        + " server about the way between two stops, OpenStreetMap for the map, and"
+                        + " GitHub for new versions.");
+        addParagraph(
+                "Sources",
+                "Timetable, prices and live times: Israel's Ministry of Transport, through Open Bus"
+                        + " and curlbus.app.\n"
+                        + "Map: © OpenStreetMap contributors. Walking paths: FOSSGIS.");
+        addRow("Fix the map", "Tell OpenStreetMap about a wrong or missing path", view -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org/fixthemap")));
             } catch (RuntimeException e) {
@@ -339,7 +316,12 @@ public class SettingsActivity extends Activity {
         });
     }
 
-    private void addTimetableSection() {
+    private void addParagraph(String title, String text) {
+        content.addView(ui.sectionHeader(title));
+        content.addView(ui.pad(ui.body(text), 16, 0, 16, 4));
+    }
+
+    private void scrollToTop() {
         content.post(() -> {
             View view = content;
             while (view != null && !(view instanceof ScrollView)) {
@@ -396,16 +378,36 @@ public class SettingsActivity extends Activity {
         render();
     }
 
-    private void showChoices(String title, String[] names, int chosen, Ui.PickListener on) {
-        BottomSheet.choose(this, title, names, chosen, choice -> {
-            on.onPick(choice);
-            render();
+    private interface Label {
+        String of(int value);
+    }
+
+    /** Adds a row that opens a list to pick one value from. */
+    private void addChoice(
+            String title, String current, int[] values, int chosen, Label label, Ui.PickListener onChosen) {
+        addRow(title, current, view -> {
+            String[] names = new String[values.length];
+            int index = 0;
+            for (int i = 0; i < values.length; i++) {
+                names[i] = label.of(values[i]);
+                if (values[i] == chosen) {
+                    index = i;
+                }
+            }
+            BottomSheet.choose(this, title, names, index, choice -> {
+                onChosen.onPick(values[choice]);
+                render();
+            });
         });
+    }
+
+    private static String minutesLabel(int seconds) {
+        return seconds == 0 ? "None" : seconds / 60 + " min";
     }
 
     private String walkLabel(int straight) {
         return Names.formatDistance((int) (straight * Planner.DETOUR))
-                + ", about "
+                + ", "
                 + Names.formatMinutes((long) (straight * Planner.DETOUR / Prefs.options(this).speed));
     }
 
@@ -428,7 +430,9 @@ public class SettingsActivity extends Activity {
         ui.pad(row, 16, 8, 16, 8);
         LinearLayout texts = ui.column();
         texts.addView(ui.body(title));
-        texts.addView(ui.small(subtitle));
+        if (subtitle != null) {
+            texts.addView(ui.small(subtitle));
+        }
         row.addView(texts, Ui.fillWeight());
         CompoundButton toggle = new Ui.FlipDrawable(ui, on, title);
         toggle.setOnCheckedChangeListener(onToggle);

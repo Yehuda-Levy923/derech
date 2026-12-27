@@ -349,7 +349,7 @@ public class TripActivity extends BaseActivity {
         page.addView(header);
 
         if (in > 300 && in < 7200 && ride.rideCount() > 0 && !ride.fewerRides) {
-            header.addView(ui.small("You can stay put until then. Leaving sooner doesn't get you there any earlier."));
+            header.addView(ui.small("Leaving sooner won't get you there earlier."));
         }
 
         // Check whether the transfers still hold with live times.
@@ -600,7 +600,7 @@ public class TripActivity extends BaseActivity {
             }
         } else {
             boolean soon = legNow.from - now < 1800 && legNow.to > now;
-            stopsText = "○ Scheduled only" + (soon ? ", nothing live for it" : "");
+            stopsText = "○ Scheduled only";
             if (soon) {
                 col = ui.WARN;
             }
@@ -906,7 +906,7 @@ public class TripActivity extends BaseActivity {
             return;
         }
         LeaveService.start(this, timetable, ride, to.name, ends);
-        Ui.toast(this, "You'll get a buzz when it's time to leave, later if the bus is late");
+        Ui.toast(this, "You'll get a buzz when it's time to leave");
         render();
     }
 
@@ -942,7 +942,7 @@ public class TripActivity extends BaseActivity {
         } else if (got.length > 0 && got[0] == PackageManager.PERMISSION_GRANTED) {
             toggleLeaveAlert();
         } else {
-            Ui.toast(this, "Without notifications there's no buzz when it's time to leave");
+            Ui.toast(this, "Turn on notifications to be told when to leave");
         }
     }
 

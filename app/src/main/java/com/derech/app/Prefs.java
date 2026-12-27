@@ -98,7 +98,9 @@ final class Prefs {
 
     /** One of the aims in {@link Planner}. */
     static int aim(Context context) {
-        return Math.max(0, Math.min(Planner.EASY, preferences(context).getInt("aim", 0)));
+        int aim = Math.max(0, Math.min(Planner.AIMS - 1, preferences(context).getInt("aim", 0)));
+        // Without prices there's no cheapest route to look for.
+        return aim == Planner.CHEAP && fareProfile(context) == Fares.HIDDEN ? Planner.FAST : aim;
     }
 
     static void aim(Context context, int value) {
@@ -348,6 +350,7 @@ final class Prefs {
         options.trains = useTrains(context);
         options.speed = new double[] {0.95, 1.25, 1.6}[walkingPace(context)];
         options.aim = aim(context);
+        options.fareProfile = fareProfile(context);
         return options;
     }
 

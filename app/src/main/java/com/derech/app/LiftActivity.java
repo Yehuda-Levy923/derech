@@ -70,12 +70,8 @@ public class LiftActivity extends BaseActivity {
     private void render() {
         page.removeAllViews();
         if (driver == null) {
-            page.addView(ui.pad(
-                    ui.body("Say where your driver is going, and you'll see the best place to get out."),
-                    16,
-                    14,
-                    16,
-                    0));
+            page.addView(
+                    ui.pad(ui.body("Say where the driver is going, to see the best place to get out."), 16, 14, 16, 0));
         }
         page.addView(ui.pad(
                 ui.small("From " + (ownFrom.isCurrentLocation ? "where you are" : ownFrom.name) + " to " + ownTo.name),
@@ -273,8 +269,7 @@ public class LiftActivity extends BaseActivity {
                 best = false;
             }
             page.addView(ui.pad(
-                    ui.small("Driving times are estimates without traffic, so 5 to 15 min to"
-                            + " spare before the bus is counted in."),
+                    ui.small("Driving times don't include traffic, so 5 to 15 min are added before the bus."),
                     16,
                     12,
                     16,

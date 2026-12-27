@@ -245,13 +245,7 @@ final class PlaceFinder {
             }
             if (saved.isEmpty() && recent.isEmpty() && !offersMyLocation) {
                 list.addView(ui.pad(
-                        ui.text(
-                                "Type an address, a place or a stop, in English or Hebrew."
-                                        + " Where you've been going shows up here, one tap"
-                                        + " away.",
-                                16,
-                                ui.MUTED,
-                                Ui.REGULAR),
+                        ui.text("Type an address, a place or a stop, in English or Hebrew.", 16, ui.MUTED, Ui.REGULAR),
                         16,
                         16,
                         16,

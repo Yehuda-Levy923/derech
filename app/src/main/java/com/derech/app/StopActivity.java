@@ -282,9 +282,7 @@ public class StopActivity extends BaseActivity {
         }
         if (mode == 1 && !filtered.isEmpty()) {
             this.departures.addView(ui.pad(
-                    ui.small(filtered.size()
-                            + " departures. Times are scheduled; a green ● time"
-                            + " beside one is its live time."),
+                    ui.small(filtered.size() + " departures. ● is live, the rest are from the timetable."),
                     16,
                     12,
                     16,

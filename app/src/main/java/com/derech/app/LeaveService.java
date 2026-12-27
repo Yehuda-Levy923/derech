@@ -110,7 +110,7 @@ public class LeaveService extends Service {
                         + at
                         + " "
                         + IsraelTime.formatTime(times.from)
-                : "○ Scheduled only for " + IsraelTime.formatTime(times.from) + " at " + at + ", nothing live for it";
+                : "○ Scheduled only for " + IsraelTime.formatTime(times.from) + " at " + at;
         advice.leaveAt = times.from - walk - Prefs.alertMinutes(context);
         MissChance.Doubt doubt = MissChance.doubtAbout(timetable, live, leg.line, leg.trip, leg.day, times.live, now);
         if (times.gone || now > times.from + 60) {

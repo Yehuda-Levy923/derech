@@ -678,11 +678,7 @@ public class GuideService extends Service {
                     if (alive && reroute != null) {
                         applyReroute(reroute);
                     } else if (alive && gave) {
-                        alert(
-                                "alert",
-                                notificationBase + 9,
-                                "No better way found",
-                                "Your trip stays as it was. The steps show the next departures.");
+                        alert("alert", notificationBase + 9, "No better way found", "Your trip stays as it was.");
                     }
                     if (alive && reroute == null) {
                         assessDelays(impact);
@@ -875,9 +871,10 @@ public class GuideService extends Service {
         if (here == null) {
             here = new double[] {timetable.stopLat[current.fromStop] / 1e6, timetable.stopLon[current.fromStop] / 1e6};
         }
-        List<Trip> ways = Planner.withUsualDelays(
-                        timetable, Prefs.options(found).withAim(trip.aim), info, now)
-                .plan(here[0], here[1], ends[2], ends[3], now + 30, false, 1, null);
+        Planner planner =
+                Planner.withUsualDelays(timetable, Prefs.options(found).withAim(trip.aim), info, now);
+        planner.setFreeUntil(Fares.freeUntilAfter(timetable, trip, leg));
+        List<Trip> ways = planner.plan(here[0], here[1], ends[2], ends[3], now + 30, false, 1, null);
         if (!ways.isEmpty()) {
             change.to = ways.get(0);
         }
@@ -1120,7 +1117,7 @@ public class GuideService extends Service {
                             + Names.stopWithCode(timetable, leg.fromStop)
                             + (times.live
                                     ? " (live, scheduled " + IsraelTime.formatTime(times.from - times.delay) + ")"
-                                    : " (timetable only, nothing live for it)"));
+                                    : " (timetable only)"));
         }
         MissChance.Doubt doubt = MissChance.doubtAbout(timetable, live, leg.line, leg.trip, leg.day, times.live, now);
         if (doubt != null && doubt.isStrong() && now > times.from + 180 && alertsGiven.add("silent" + currentLeg)) {

@@ -5,17 +5,19 @@ import java.util.List;
 
 /** Describes route options and what each costs compared with the fastest. */
 final class RouteAims {
-    static final String[] NAME = {"Fastest", "Least walking", "Fewest changes", "Safest", "Easiest"};
+    /** By the numbers in {@link Planner}. */
+    static final String[] NAME = {"Fastest", "Least walking", "Fewest changes", "Safest", "Easiest", "Cheapest"};
+
     static final String[] DESCRIPTION = {
         "The soonest arrival",
         "Up to 6 min longer for each minute less on foot",
         "Up to 45 min longer for each change less",
-        "The lowest chance of missing a bus, and the least harm if you do",
-        "A bit of each: less walking, fewer changes, less risk"
+        "The lowest chance of missing a bus",
+        "A bit of each: less walking, fewer changes, less risk",
+        "The lowest price, up to 90 min later"
     };
-    private static final String[] ALSO_NAME = {
-        "the fastest", "the least walking", "the fewest changes", "the safest", "the easiest"
-    };
+    /** The order they are shown in. */
+    static final int[] ORDER = {Planner.FAST, Planner.CHEAP, Planner.EASY, Planner.CHANGES, Planner.WALK, Planner.SAFE};
 
     static boolean sameRoute(Trip a, Trip b) {
         if (a == null || b == null || !a.sameRides(b) || Math.abs(a.walkMetres() - b.walkMetres()) > 30) {
@@ -34,9 +36,9 @@ final class RouteAims {
     /**
      * For example "12 min later, 600 m less walking".
      *
-     * @param extraPrice how much more it costs than the fastest, in agorot
+     * @param price the difference in price, such as "₪8 less", or empty
      */
-    static String describeCost(Trip trip, Trip fastest, boolean by, int extraPrice) {
+    static String describeCost(Trip trip, Trip fastest, boolean by, String price) {
         List<String> parts = new ArrayList<>();
         long later = by ? fastest.departure() - trip.departure() : trip.arrival() - fastest.arrival();
         String time = Math.abs(later) < 45
@@ -81,10 +83,11 @@ final class RouteAims {
         // room.
         String main = trip.aim == Planner.CHANGES
                 ? changes
-                : trip.aim == Planner.SAFE ? risk : trip.aim == Planner.WALK ? walking : "";
+                : trip.aim == Planner.SAFE
+                        ? risk
+                        : trip.aim == Planner.WALK ? walking : trip.aim == Planner.CHEAP ? price : "";
         parts.add(main);
-        String price = extraPrice == 0 ? "" : Fares.format(Math.abs(extraPrice)) + (extraPrice > 0 ? " more" : " less");
-        if (extraPrice > 0) {
+        if (price.endsWith("more")) {
             parts.add(price);
         }
         if (lessWalking < 0) {
@@ -132,22 +135,6 @@ final class RouteAims {
             }
         }
         return worst;
-    }
-
-    static String alsoBest(List<Integer> aims) {
-        StringBuilder text = new StringBuilder("Also ");
-        for (int i = 0; i < aims.size(); i++) {
-            text.append(i == 0 ? "" : i == aims.size() - 1 ? " and " : ", ").append(ALSO_NAME[aims.get(i)]);
-        }
-        return text.append('.').toString();
-    }
-
-    static String joinNames(List<Integer> aims) {
-        StringBuilder text = new StringBuilder(NAME[aims.get(0)]);
-        for (int i = 1; i < aims.size(); i++) {
-            text.append(i == aims.size() - 1 ? " and " : ", ").append(ALSO_NAME[aims.get(i)].substring(4));
-        }
-        return text.toString();
     }
 
     /** The miss most worth warning about, or null: a likely one, or one that costs a lot. */

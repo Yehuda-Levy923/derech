@@ -131,6 +131,72 @@ public class FaresTest {
                 .exact);
     }
 
+    private static Trip cheapest(Timetable timetable, int toStop, int profile, String time, boolean arriveBy) {
+        Planner.Options options = new Planner.Options();
+        options.aim = Planner.CHEAP;
+        options.fareProfile = profile;
+        String[] parts = time.split(":");
+        long when = IsraelTime.midnight(TestFeed.SUNDAY)
+                + Integer.parseInt(parts[0]) * 3600
+                + Integer.parseInt(parts[1]) * 60;
+        return new Planner(timetable, options, null, when)
+                .plan(31.0, 35.0, 31.0 + (toStop - 1) * 0.1, 35.0, when, arriveBy, 1, null)
+                .get(0);
+    }
+
+    private static String times(Trip trip) {
+        return IsraelTime.formatTime(trip.departure()) + " to " + IsraelTime.formatTime(trip.arrival());
+    }
+
+    /** A direct bus for 14.50, and two short rides that count as one for 8. */
+    private static TestFeed directOrInTwo(String direct, String second) {
+        return feed().prices()
+                .line("direct", "daily", new int[] {1, 3}, 20, direct)
+                .line("1", "daily", new int[] {1, 2}, 20, "07:10", "07:40", "08:00")
+                .line("2", "daily", new int[] {2, 3}, 20, second);
+    }
+
+    @Test
+    public void theCheapestRouteUsesFreeChanges() throws IOException {
+        Timetable timetable = directOrInTwo("07:10", "08:30").build();
+
+        Trip trip = cheapest(timetable, 3, Fares.FULL, "07:00", false);
+
+        assertEquals(800, Fares.priceOf(timetable, trip).total(Fares.FULL));
+        assertEquals("8:00 to 8:50", times(trip));
+        // All buses cost nothing with a bus pass, so the fastest is as cheap as any.
+        assertEquals("7:10 to 7:30", times(cheapest(timetable, 3, Fares.PASS, "07:00", false)));
+    }
+
+    @Test
+    public void theCheapestRouteWaitsForAFreeChangeThatLastsLongEnough() throws IOException {
+        // The bus at 7:10 also makes the change, but its free change has ended by then.
+        Timetable timetable = directOrInTwo("08:00", "08:55").build();
+
+        Trip trip = cheapest(timetable, 3, Fares.FULL, "07:00", false);
+
+        assertEquals(800, Fares.priceOf(timetable, trip).total(Fares.FULL));
+        assertEquals("8:00 to 9:15", times(trip));
+    }
+
+    @Test
+    public void theCheapestRouteIsNoMoreThan90MinutesLater() throws IOException {
+        Timetable timetable = directOrInTwo("07:10", "09:15").build();
+
+        assertEquals("7:10 to 7:30", times(cheapest(timetable, 3, Fares.FULL, "07:00", false)));
+    }
+
+    @Test
+    public void theCheapestRouteCanArriveByATime() throws IOException {
+        Timetable timetable = feed().prices()
+                .line("direct", "daily", new int[] {1, 3}, 20, "08:30")
+                .line("1", "daily", new int[] {1, 2}, 20, "07:10", "07:40", "08:20")
+                .line("2", "daily", new int[] {2, 3}, 20, "07:40", "08:20")
+                .build();
+
+        assertEquals("7:40 to 8:40", times(cheapest(timetable, 3, Fares.FULL, "09:00", true)));
+    }
+
     @Test
     public void formatsShekels() {
         assertEquals("₪8", Fares.format(800));

@@ -161,10 +161,8 @@ final class TrempSheet {
             sheet.list.addView(row);
         }
         sheet.list.addView(ui.pad(
-                ui.small("The drive is the quickest a bus does it, plus a sixth for traffic,"
-                        + " and 3 min to get in, out and to the next bus. How often"
-                        + " cars stop here isn't known. Your arrival time counts on"
-                        + " buses only."),
+                ui.small("The drive is an estimate, and how often cars stop here isn't known."
+                        + " Your arrival time counts on buses only."),
                 16,
                 8,
                 16,
@@ -225,7 +223,7 @@ final class TrempSheet {
                 10));
         sheet.list.addView(ui.pad(
                 ui.text(
-                        "It can't say when a car will stop, so your arrival time always counts on buses only.",
+                        "It can't say when a car will stop, so your arrival time counts on buses only.",
                         16,
                         ui.INK,
                         Ui.REGULAR),
@@ -235,8 +233,8 @@ final class TrempSheet {
                 10));
         sheet.list.addView(ui.pad(
                 ui.text(
-                        "It also can't tell whether a ride is safe. Tell someone where"
-                                + " you're standing, and let a car go if something feels off.",
+                        "It can't tell whether a ride is safe. Tell someone where you're"
+                                + " standing, and let a car go if something feels off.",
                         16,
                         ui.WARN,
                         Ui.MEDIUM),

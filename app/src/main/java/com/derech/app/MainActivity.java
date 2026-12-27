@@ -15,6 +15,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -47,8 +48,12 @@ public class MainActivity extends Activity {
 
     // Aim of the current results, or -1 for the user's default.
     private static int currentAim = -1;
+    private static String searchedWith;
+    private HorizontalScrollView aimChips;
     // Best trip for each aim, once compared.
-    private static final Trip[] tripByAim = new Trip[5];
+    private static final Trip[] tripByAim = new Trip[Planner.AIMS];
+    // When each was last searched for, or 0.
+    private static final long[] aimFoundAt = new long[Planner.AIMS];
     private static List<Trip> fastestTrips;
 
     private static List<Tremp.Offer> trempOffers;
@@ -119,7 +124,28 @@ public class MainActivity extends Activity {
     }
 
     private int usualAim() {
-        return currentAim < 0 ? Prefs.aim(this) : currentAim;
+        boolean canChoose = currentAim >= 0 && (currentAim != Planner.CHEAP || showsPrices());
+        return canChoose ? currentAim : Prefs.aim(this);
+    }
+
+    private boolean showsPrices() {
+        return Prefs.fareProfile(this) != Fares.HIDDEN;
+    }
+
+    /** Everything set by the user that changes which routes are found. */
+    private String searchSettings() {
+        Planner.Options options = Prefs.options(this);
+        return options.maxWalk
+                + " "
+                + options.speed
+                + " "
+                + options.changeSeconds
+                + " "
+                + options.trains
+                + " "
+                + options.fareProfile
+                + " "
+                + options.aim;
     }
 
     @Override
@@ -228,6 +254,10 @@ public class MainActivity extends Activity {
         Renew.checkForUpdate(this, false, null);
         started = true;
         dropStaleResults();
+        if (to != null && trips != null && searchedWith != null && !searchedWith.equals(searchSettings())) {
+            trips = null;
+            message = null;
+        }
         startLocation();
         if (loadFinished) {
             timetable = AppData.timetable;
@@ -375,8 +405,7 @@ public class MainActivity extends Activity {
         if (!TimetableUpdater.running) {
             column.addView(
                     ui.text(
-                            "Type where you're going and get the fastest way there by bus, train"
-                                    + " and light rail, with live times. No ads and no account.",
+                            "The fastest way there by bus, train and light rail, with live times.",
                             18,
                             ui.INK,
                             Ui.REGULAR),
@@ -386,16 +415,14 @@ public class MainActivity extends Activity {
                 ui.text(
                         TimetableUpdater.running
                                 ? TimetableUpdater.stage
-                                : "It needs the timetable of all of Israel once, so press the"
-                                        + " button and give it a few minutes.",
+                                : "First it downloads Israel's timetable. That takes a few minutes.",
                         18,
                         ui.INK,
                         Ui.REGULAR),
                 ui.fillWidth(0, 12, 0, 16));
         if (TimetableUpdater.running) {
             column.addView(new Ui.ProgressBarDrawable(ui, TimetableUpdater.percent), ui.fillWidth(0, 0, 0, 12));
-            column.addView(ui.small("You can leave the app, it carries on. It takes a few minutes and only"
-                    + " the first time holds you up."));
+            column.addView(ui.small("You can leave the app while it downloads."));
             column.addView(ui.secondaryButton("Stop", view -> UpdateService.stopped = true), ui.fillWidth(0, 16, 0, 0));
         } else {
             ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
@@ -410,9 +437,8 @@ public class MainActivity extends Activity {
                 AppData.MAIN_THREAD.postDelayed(refreshLoop, 400);
             }));
             column.addView(
-                    ui.small((paid ? "You're on mobile data now, Wi-Fi is better for this. " : "")
-                            + "After that it updates itself on Wi-Fi, and routes and"
-                            + " timetables work without a connection."),
+                    ui.small((paid ? "You're on mobile data. Wi-Fi is better for this. " : "")
+                            + "After that, routes work without a connection."),
                     ui.fillWidth(0, 12, 0, 0));
         }
         ScrollView scroll = new ScrollView(this);
@@ -442,8 +468,12 @@ public class MainActivity extends Activity {
             body.addView(placesCard());
             addResumeRide(column);
             addTimeRow(column);
+            addAimChips(column);
             if (message != null) {
-                column.addView(ui.pad(ui.text(message, 18, ui.INK, Ui.REGULAR), 16, 28, 16, 0));
+                column.addView(ui.pad(ui.text(message, 18, ui.INK, Ui.REGULAR), 16, 28, 16, 14));
+                if (timetable != null && IsraelTime.dayOf(searchTime()) > timetable.lastDay()) {
+                    addTimetableButton(column);
+                }
             }
             if (trips != null && timetable != null) {
                 renderResults(column);
@@ -654,6 +684,7 @@ public class MainActivity extends Activity {
         message = null;
         savedScroll = 0;
         currentAim = -1;
+        aimChips = null;
         renderRoute();
     }
 
@@ -1003,6 +1034,7 @@ public class MainActivity extends Activity {
         message = null;
         footpathRounds = 0;
         Arrays.fill(tripByAim, null);
+        Arrays.fill(aimFoundAt, 0);
         fastestTrips = null;
         if (to != null) {
             plan();
@@ -1038,8 +1070,8 @@ public class MainActivity extends Activity {
                     message = "Waiting for permission to use your location…";
                     LocationTracker.requestPermission(this, 5);
                 } else {
-                    showMessage("The app can't see your location. Tap From and choose a place, or allow"
-                            + " location for Derech in the phone's settings.");
+                    showMessage("Derech can't see your location. Allow it in Android's settings, or tap"
+                            + " \"from\" and choose a place.");
                 }
                 return;
             }
@@ -1055,7 +1087,7 @@ public class MainActivity extends Activity {
             }
         }
         if (from.same(to)) {
-            showMessage("You're already there: From and To are the same place.");
+            showMessage("From and To are the same place.");
             return;
         }
         double[] origin = resolvePoint(from);
@@ -1075,13 +1107,14 @@ public class MainActivity extends Activity {
                 renderRoute();
             }
         }
+        searchedWith = searchSettings();
         Planner.Options options = Prefs.options(this).withAim(usualAim());
         double[] newEnds = {origin[0], origin[1], goal[0], goal[1]};
         boolean near = Math.abs(at - now) < 2 * 3600;
         AppData.BACKGROUND.execute(() -> {
             // Answer from the current data first, then with fresh positions, then with predictions.
             LiveFeed live = near ? AppData.freshLiveFeed() : null;
-            List<Trip> found = browseInput(
+            List<Trip> found = findForScreen(
                     planTimetable,
                     options,
                     live,
@@ -1105,7 +1138,7 @@ public class MainActivity extends Activity {
                 }
                 if (newerFeed != live) {
                     live = newerFeed;
-                    found = browseInput(planTimetable, options, live, origin, goal, at, requestedMode, -1, newEnds);
+                    found = findForScreen(planTimetable, options, live, origin, goal, at, requestedMode, -1, newEnds);
                 }
                 if (generation != searchGeneration) {
                     return;
@@ -1122,7 +1155,7 @@ public class MainActivity extends Activity {
                 }
                 etas = codes.isEmpty() ? new ArrayList<LiveFeed.Eta>() : AppData.arrivalsAt(codes);
                 if (!etas.isEmpty()) {
-                    found = browseInput(
+                    found = findForScreen(
                             planTimetable,
                             options,
                             LiveFeed.withArrivals(planTimetable, live, etas),
@@ -1155,7 +1188,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Finds the best trip for every other aim, to show next to the results. */
+    /** Finds the best trip for every aim, and shows each as it is found. */
     private void compareAims(
             int generation,
             Timetable planTimetable,
@@ -1167,7 +1200,6 @@ public class MainActivity extends Activity {
             int requestedMode,
             List<Trip> found,
             double[] newEnds) {
-        Trip[] best = new Trip[5];
         List<Trip> fastest = options.aim == Planner.FAST
                 ? found
                 : findTrips(
@@ -1181,7 +1213,10 @@ public class MainActivity extends Activity {
                         -1,
                         newEnds,
                         6);
-        for (int k = 0; k < 5 && generation == searchGeneration; k++) {
+        for (int k = 0; k < Planner.AIMS && generation == searchGeneration; k++) {
+            if (k == Planner.CHEAP && k != options.aim && (options.fareProfile == Fares.HIDDEN || isCheapestRecent())) {
+                continue;
+            }
             List<Trip> forAim = k == Planner.FAST
                     ? fastest
                     : k == options.aim
@@ -1197,27 +1232,39 @@ public class MainActivity extends Activity {
                                     -1,
                                     newEnds,
                                     1);
-            if (forAim.isEmpty()) {
+            Trip best = forAim.isEmpty() ? null : forAim.get(0);
+            if (best == null) {
+                showAim(generation, k, null, fastest);
                 continue;
             }
-            best[k] = forAim.get(0);
             Planner aimOptions = Planner.withUsualDelays(planTimetable, options.withAim(Planner.FAST), live, at);
             planner = aimOptions;
-            aimOptions.assessRisks(best[k], goal[0], goal[1], requestedMode == 2 ? 0 : at, requestedMode == 2 ? at : 0);
+            aimOptions.assessRisks(best, goal[0], goal[1], requestedMode == 2 ? 0 : at, requestedMode == 2 ? at : 0);
+            showAim(generation, k, best, fastest);
         }
-        if (generation != searchGeneration) {
-            return;
-        }
+    }
+
+    private void showAim(int generation, int aim, Trip best, List<Trip> fastest) {
         AppData.onMainThread(() -> {
             if (generation != searchGeneration) {
                 return;
             }
-            System.arraycopy(best, 0, tripByAim, 0, 5);
-            fastestTrips = fastest;
+            tripByAim[aim] = best;
+            aimFoundAt[aim] = AppData.now();
+            if (aim == Planner.FAST) {
+                fastestTrips = fastest;
+            }
             if (started && currentTab == 0) {
                 renderRoute();
             }
         });
+    }
+
+    /** The search for the cheapest route takes the longest, so it isn't repeated with every refresh. */
+    private static boolean isCheapestRecent() {
+        Trip cheapest = tripByAim[Planner.CHEAP];
+        long now = AppData.now();
+        return cheapest != null && now - aimFoundAt[Planner.CHEAP] < 300 && cheapest.departure() > now;
     }
 
     private void selectAim(int newAim) {
@@ -1230,8 +1277,12 @@ public class MainActivity extends Activity {
         savedScroll = 0;
         routeScroll = null;
         trempOffers = null;
+        if (trips == null) {
+            plan();
+            return;
+        }
         renderRoute();
-        if (trips != null && (newAim != Planner.FAST || fastestTrips == null)) {
+        if (newAim != Planner.FAST || fastestTrips == null) {
             plan();
         } else {
             searchGeneration++;
@@ -1240,7 +1291,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private List<Trip> browseInput(
+    private List<Trip> findForScreen(
             Timetable planTimetable,
             Planner.Options options,
             Planner.LiveTrips live,
@@ -1260,7 +1311,7 @@ public class MainActivity extends Activity {
                 requestedMode,
                 generation,
                 newEnds,
-                options.aim == Planner.FAST ? 6 : 4);
+                options.aim == Planner.FAST ? 6 : options.aim == Planner.CHEAP ? 3 : 4);
     }
 
     private List<Trip> findTrips(
@@ -1337,16 +1388,15 @@ public class MainActivity extends Activity {
         });
     }
 
+    private long searchTime() {
+        return timeMode == 0 ? AppData.now() : chosenTime;
+    }
+
     private String noResultsText() {
-        long at = timeMode == 0 ? AppData.now() : chosenTime;
-        int day = IsraelTime.dayOf(at);
-        if (day > timetable.lastDay()) {
-            return "The timetable on your phone ends on "
-                    + Names.formatDate(timetable.lastDay(), -9)
-                    + ". Update it in Settings.";
+        if (IsraelTime.dayOf(searchTime()) > timetable.lastDay()) {
+            return "The timetable on your phone ends on " + Names.formatDate(timetable.lastDay(), -9) + ".";
         }
-        return "No way found with buses or trains by the end of the next day. A longer walk in"
-                + " Settings may open one up.";
+        return "No way found by the end of the next day. Try a longer walk in Settings.";
     }
 
     @Override
@@ -1365,32 +1415,29 @@ public class MainActivity extends Activity {
         if (LocationTracker.isAllowed(this)) {
             startSearch();
         } else {
-            showMessage("Without your location, tap From and choose where you're starting.");
+            showMessage("Tap \"from\" and choose where you're starting.");
         }
+    }
+
+    private void addTimetableWarning(LinearLayout list, String text, int color) {
+        list.addView(ui.pad(ui.text(text, 15, color, Ui.MEDIUM), 16, 14, 16, 6));
+        addTimetableButton(list);
+    }
+
+    private void addTimetableButton(LinearLayout list) {
+        list.addView(
+                ui.secondaryButton(
+                        "Update the timetable", view -> SettingsActivity.open(this, SettingsActivity.TIMETABLE)),
+                ui.fillWidth(16, 0, 16, 0));
     }
 
     private void renderResults(LinearLayout list) {
         long now = AppData.now();
         if (timeMode == 0 && IsraelTime.dayOf(now) > timetable.lastDay()) {
-            list.addView(ui.pad(
-                    ui.text("This timetable has run out. Update it in Settings.", 15, ui.BAD, Ui.MEDIUM),
-                    16,
-                    14,
-                    16,
-                    0));
+            addTimetableWarning(list, "The timetable has run out.", ui.BAD);
         } else if (timetable.lastDay() - IsraelTime.dayOf(now) < 3) {
-            list.addView(ui.pad(
-                    ui.text(
-                            "The timetable runs out on "
-                                    + Names.formatDate(timetable.lastDay(), -9)
-                                    + ". Update it in Settings.",
-                            14,
-                            ui.WARN,
-                            Ui.REGULAR),
-                    16,
-                    14,
-                    16,
-                    0));
+            addTimetableWarning(
+                    list, "The timetable runs out on " + Names.formatDate(timetable.lastDay(), -9) + ".", ui.WARN);
         }
         boolean near = timeMode == 0 || Math.abs(chosenTime - now) < 7200;
         if (near && !planning && AppData.freshLiveFeed() == null && AppData.liveProblem != null) {
@@ -1429,14 +1476,11 @@ public class MainActivity extends Activity {
                         }
                     }
                     if (trempOffers.isEmpty()) {
-                        list.addView(ui.pad(
-                                ui.small("Trempim: no stop on this way where one beats the bus."), 16, 6, 16, 2));
+                        list.addView(ui.pad(ui.small("No tremp beats the bus on this way."), 16, 6, 16, 2));
                     }
                 }
             }
-            if (best) {
-                addAimChoices(list, trip);
-            } else {
+            if (!best) {
                 list.addView(ui.divider(), ui.fillWidth(16, 0, 16, 0));
             }
             best = false;
@@ -1478,14 +1522,12 @@ public class MainActivity extends Activity {
     private View topResult(Trip trip, long now) {
         LinearLayout card = ui.column();
         ui.pad(card, 16, 14, 16, 16);
-        if (usualAim() != Planner.FAST) {
-            Trip fast = tripByAim[Planner.FAST];
-            card.addView(ui.text(RouteAims.NAME[usualAim()], 17, ui.ACCENT, Ui.MEDIUM));
-            if (fast != null && !RouteAims.sameRoute(fast, trip)) {
-                card.addView(
-                        ui.text("Against the fastest: " + describeCost(trip, fast), 15, ui.MUTED, Ui.REGULAR),
-                        ui.fillWidth(0, 1, 0, 6));
-            }
+        Trip fast = tripByAim[Planner.FAST];
+        if (usualAim() != Planner.FAST && fast != null) {
+            String comparison = !isSameWay(fast, trip)
+                    ? "Against the fastest: " + describeCost(trip, fast)
+                    : usualAim() == Planner.CHEAP ? "Also the fastest. Nothing cheaper found" : "Also the fastest";
+            card.addView(ui.text(comparison, 15, ui.MUTED, Ui.REGULAR), ui.fillWidth(0, 0, 0, 6));
         }
         LinearLayout header = ui.row();
         header.setGravity(Gravity.BOTTOM);
@@ -1539,86 +1581,83 @@ public class MainActivity extends Activity {
     }
 
     private String describeCost(Trip trip, Trip fastest) {
-        return RouteAims.describeCost(trip, fastest, timeMode == 2, Fares.difference(this, timetable, trip, fastest));
+        return RouteAims.describeCost(
+                trip, fastest, timeMode == 2, Fares.describeDifference(this, timetable, trip, fastest));
     }
 
     private static String capitalize(String text) {
         return Character.toUpperCase(text.charAt(0)) + text.substring(1);
     }
 
-    private void addAimChoices(LinearLayout list, Trip top) {
-        int on = usualAim();
-        Trip fast = tripByAim[Planner.FAST];
-        if (on != Prefs.aim(this)) {
+    private static boolean isSameWay(Trip a, Trip b) {
+        return RouteAims.sameRoute(a, b) || a.rideCount() == 0 && b.rideCount() == 0;
+    }
+
+    /** The kinds of route to choose from, each with when it gets there. */
+    private void addAimChips(LinearLayout list) {
+        HorizontalScrollView scroller = new HorizontalScrollView(this);
+        scroller.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = ui.row();
+        ui.pad(row, 16, 0, 16, 0);
+        View chosen = null;
+        for (int aim : RouteAims.ORDER) {
+            if (aim == Planner.CHEAP && !showsPrices()) {
+                continue;
+            }
+            View chip = aimChip(aim);
+            if (aim == usualAim()) {
+                chosen = chip;
+            }
+            LinearLayout.LayoutParams margins = new LinearLayout.LayoutParams(-2, -1);
+            margins.leftMargin = row.getChildCount() == 0 ? 0 : ui.dp(2);
+            row.addView(chip, margins);
+        }
+        scroller.addView(row);
+        list.addView(scroller, ui.fillWidth(0, 10, 0, 0));
+        // Stay where the user scrolled to, or start with the chosen one in view.
+        int position = aimChips == null ? -1 : aimChips.getScrollX();
+        aimChips = scroller;
+        View first = chosen;
+        scroller.post(() -> scroller.scrollTo(
+                position >= 0 ? position : first == null ? 0 : Math.max(0, first.getLeft() - ui.dp(60)), 0));
+        if (usualAim() != Prefs.aim(this)) {
+            int aim = usualAim();
             list.addView(
-                    ui.secondaryButton("Always start with " + RouteAims.NAME[on].toLowerCase(Locale.US), view -> {
-                        Prefs.aim(this, on);
-                        Ui.toast(this, RouteAims.NAME[on] + " comes first from now on");
+                    ui.secondaryButton("Always start with " + RouteAims.NAME[aim].toLowerCase(Locale.US), view -> {
+                        Prefs.aim(this, aim);
+                        searchedWith = searchSettings();
                         renderRoute();
                     }),
-                    ui.fillWidth(16, 4, 16, 0));
+                    ui.fillWidth(16, 2, 16, 0));
         }
-        if (fast == null) {
-            if (top.rideCount() > 0) {
-                list.addView(ui.pad(ui.small("Comparing with other ways…"), 16, 10, 16, 6));
-            }
-            return;
+    }
+
+    private View aimChip(int aim) {
+        boolean isChosen = aim == usualAim();
+        LinearLayout chip = ui.column();
+        chip.setGravity(Gravity.CENTER);
+        chip.setMinimumHeight(ui.dp(52));
+        ui.pad(chip, 12, 6, 12, 6);
+        chip.addView(ui.text(RouteAims.NAME[aim], 15, isChosen ? ui.ON_ACCENT : ui.INK, Ui.MEDIUM));
+        Trip trip = tripByAim[aim];
+        String result = "…";
+        if (trip != null && timetable != null) {
+            String price = aim == Planner.CHEAP ? Fares.label(this, timetable, trip) : "";
+            result = (price.isEmpty() ? "" : price + ", ")
+                    + (timeMode == 2
+                            ? "leave " + IsraelTime.formatTime(trip.departure())
+                            : IsraelTime.formatTime(trip.arrival()));
+        } else if (aimFoundAt[aim] > 0) {
+            result = "none";
         }
-        List<Integer> also = new ArrayList<>();
-        List<List<Integer>> rest = new ArrayList<>();
-        for (int k = 0; k < 5; k++) {
-            if (k == on || tripByAim[k] == null) {
-                continue;
+        chip.addView(ui.text(result, 14, isChosen ? ui.ON_ACCENT : ui.MUTED, Ui.REGULAR));
+        chip.setSelected(isChosen);
+        chip.setContentDescription(RouteAims.NAME[aim] + (trip == null ? "" : ", " + result));
+        return ui.tappable(chip, isChosen ? ui.ACCENT : ui.SURFACE, view -> {
+            if (!isChosen) {
+                selectAim(aim);
             }
-            if (RouteAims.sameRoute(tripByAim[k], top) || tripByAim[k].rideCount() == 0 && top.rideCount() == 0) {
-                also.add(k);
-                continue;
-            }
-            List<Integer> in = null;
-            for (List<Integer> sameWay : rest) {
-                if (RouteAims.sameRoute(tripByAim[sameWay.get(0)], tripByAim[k])
-                        || tripByAim[k].rideCount() == 0 && tripByAim[sameWay.get(0)].rideCount() == 0) {
-                    in = sameWay;
-                }
-            }
-            if (in == null) {
-                rest.add(in = new ArrayList<>());
-            }
-            in.add(k);
-        }
-        if (!also.isEmpty()) {
-            list.addView(ui.pad(ui.small(RouteAims.alsoBest(also)), 16, 8, 16, rest.isEmpty() ? 8 : 4));
-        }
-        LinearLayout card = ui.column();
-        card.setBackgroundColor(ui.SURFACE);
-        for (List<Integer> sameWay : rest) {
-            Trip trip = tripByAim[sameWay.get(0)];
-            LinearLayout row = ui.row();
-            row.setMinimumHeight(ui.dp(56));
-            ui.pad(row, 16, 8, 12, 8);
-            LinearLayout texts = ui.column();
-            texts.addView(ui.text(RouteAims.joinNames(sameWay), 17, ui.INK, Ui.MEDIUM));
-            texts.addView(
-                    ui.text(
-                            capitalize(
-                                    sameWay.get(0) == Planner.FAST
-                                            ? describeCost(trip, top)
-                                            : describeCost(trip, fast)),
-                            15,
-                            ui.MUTED,
-                            Ui.REGULAR),
-                    ui.fillWidth(0, 2, 0, 0));
-            row.addView(texts, Ui.fillWeight());
-            row.addView(ui.text("›", 20, ui.MUTED, Ui.REGULAR), ui.wrapContent(8, 0, 0, 0));
-            ui.tappable(row, ui.SURFACE, view -> selectAim(sameWay.get(0)));
-            if (card.getChildCount() > 0) {
-                card.addView(ui.divider(), ui.fillWidth(16, 0, 0, 0));
-            }
-            card.addView(row);
-        }
-        if (!rest.isEmpty()) {
-            list.addView(card, ui.fillWidth(16, 6, 16, 8));
-        }
+        });
     }
 
     private View resultRow(Trip trip, long now) {
@@ -1978,7 +2017,7 @@ public class MainActivity extends Activity {
                         ui.small(
                                 browseTab == 0
                                         ? "Try the line's number, or a town it goes to."
-                                        : "Try part of the name, or the number on the stop's sign."),
+                                        : "Try part of the name, or the number on the sign."),
                         16,
                         0,
                         16,

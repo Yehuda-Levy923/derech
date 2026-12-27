@@ -331,18 +331,17 @@ public class GoActivity extends BaseActivity {
         swipeArea.addView(buttons);
 
         if (!notificationsAllowed()) {
-            missingPermissionRow(
-                    "Notifications are off, so nothing will buzz or show here when it's time to get off.", view -> {
-                        try {
-                            startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
-                        } catch (RuntimeException e) {
-                            Ui.toast(this, "Turn them on in Android's settings, under Derech");
-                        }
-                    });
+            missingPermissionRow("Notifications are off, so you won't be told when to get off.", view -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+                } catch (RuntimeException e) {
+                    Ui.toast(this, "Turn them on in Android's settings, under Derech");
+                }
+            });
         }
         if (!LocationTracker.isAllowed(this)) {
-            missingPermissionRow("Location is off, so this goes by the timetable and the live buses only.", view -> {
+            missingPermissionRow("Location is off, so this goes by the timetable and live buses.", view -> {
                 if (!permissionAsked) {
                     permissionAsked = true;
                     LocationTracker.requestPermission(this, 5);
