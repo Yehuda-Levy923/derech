@@ -27,6 +27,26 @@ final class TestFeed implements GtfsImporter.GtfsSource {
         add("stop_times.txt", "trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type");
     }
 
+    /** The Ministry's price list of December 2026. */
+    TestFeed prices() {
+        add("fare_attributes.txt", "fare_id,price");
+        String[] prices = {
+            "201,8.00", "202,14.50", "204,19.00", "205,30.50", "206,87.32",
+            "211,11.50", "212,21.00", "213,27.00", "214,30.50", "215,52.50",
+            "221,6.77", "222,12.28", "224,16.10", "225,25.84", "226,74.00"
+        };
+        for (String price : prices) {
+            add("fare_attributes.txt", price);
+        }
+        add("fare_rules.txt", "fare_id,route_id,origin_id,destination_id");
+        return this;
+    }
+
+    TestFeed fareRule(int fare, String line, String from, String to) {
+        add("fare_rules.txt", fare + "," + line + "," + from + "," + to);
+        return this;
+    }
+
     private void add(String file, String row) {
         files.computeIfAbsent(file, name -> new StringBuilder()).append(row).append('\n');
     }
@@ -43,8 +63,16 @@ final class TestFeed implements GtfsImporter.GtfsSource {
      * @param minutes from each stop to the next
      */
     TestFeed line(String number, String service, int[] stops, int minutes, String... departures) {
+        return line(number, service, 3, stops, minutes, departures);
+    }
+
+    TestFeed train(int[] stops, int minutes, String... departures) {
+        return line("", "daily", 2, stops, minutes, departures);
+    }
+
+    private TestFeed line(String number, String service, int type, int[] stops, int minutes, String... departures) {
         lines++;
-        add("routes.txt", lines + ",3," + number + ",,,3,");
+        add("routes.txt", lines + ",3," + number + ",,," + type + ",");
         for (String departure : departures) {
             String trip = lines + "-" + departure;
             add("trips.txt", lines + "," + service + "," + trip + ",0,");

@@ -1,0 +1,232 @@
+package com.derech.app;
+
+import android.content.Context;
+import java.util.Arrays;
+import java.util.Locale;
+
+/**
+ * Works out what a route costs, by the Ministry of Transport's rules.
+ *
+ * <p>Each ride is priced by the straight line between its stops. Rides up to 15 km that follow each
+ * other within 90 minutes count as one, on anything but Israel Railways. Trains have prices of their
+ * own, and changing between trains counts as one journey.
+ */
+final class Fares {
+    /** What the passenger pays. */
+    static final int FULL = 0;
+
+    static final int HALF = 1;
+    static final int STUDENT = 2;
+    static final int PASS = 3;
+    static final int HIDDEN = 4;
+
+    static final String[] PROFILE_NAME = {"Full price", "Half price", "Student", "Bus pass", "Don't show prices"};
+    static final String[] PROFILE_DESCRIPTION = {
+        "No discount",
+        "Youth, seniors and others with 50% off",
+        "A third off",
+        "A monthly pass without trains, so only trains cost extra",
+        "For free travel, or a pass that covers everything"
+    };
+
+    private static final double[] BUS_BANDS_KM = {15, 40, 120, 225};
+    private static final double[] TRAIN_BANDS_KM = {15, 40, 75, 120};
+    private static final int FREE_CHANGE_SECONDS = 90 * 60;
+
+    // The Ministry's price list of December 2026, for timetables imported without one. New prices are
+    // due on 25 January 2027.
+    private static final Fares BUILT_IN = new Fares(
+            new int[] {800, 1450, 1900, 3050, 8732},
+            new int[] {677, 1228, 1610, 2584, 7400},
+            new int[] {1150, 2100, 2700, 3050, 5250},
+            null,
+            new int[0],
+            new int[0]);
+    private static final int BUILT_IN_UNTIL = GtfsImporter.epochDay(20270125);
+
+    // Prices are in agorot, one for each distance band.
+    final int[] busPrices;
+    // Around Eilat there is no VAT.
+    final int[] eilatPrices;
+    final int[] trainPrices;
+    // Price of a whole line whatever the distance, by route, or -1.
+    final int[] routePrices;
+    // Pairs of station codes (first << 16 | second), sorted, and the price of each.
+    final int[] stationPairs;
+    final int[] stationPairPrices;
+
+    Fares(
+            int[] busPrices,
+            int[] eilatPrices,
+            int[] trainPrices,
+            int[] routePrices,
+            int[] stationPairs,
+            int[] stationPairPrices) {
+        this.busPrices = busPrices;
+        this.eilatPrices = eilatPrices;
+        this.trainPrices = trainPrices;
+        this.routePrices = routePrices;
+        this.stationPairs = stationPairs;
+        this.stationPairPrices = stationPairPrices;
+    }
+
+    static final class Price {
+        // By leg. Changes that cost nothing extra are 0.
+        final int[] byLeg;
+        final boolean[] isTrain;
+        // False if a ride is so close to the edge of a distance band that it may cost more or less.
+        boolean exact = true;
+
+        Price(int legs) {
+            byLeg = new int[legs];
+            isTrain = new boolean[legs];
+        }
+
+        int total(int profile) {
+            int total = 0;
+            for (int leg = 0; leg < byLeg.length; leg++) {
+                total += of(leg, profile);
+            }
+            return total;
+        }
+
+        int of(int leg, int profile) {
+            switch (profile) {
+                case HALF:
+                    return Math.round(byLeg[leg] / 2f);
+                case STUDENT:
+                    return Math.round(byLeg[leg] * 2 / 3f);
+                case PASS:
+                    return isTrain[leg] ? byLeg[leg] : 0;
+                default:
+                    return byLeg[leg];
+            }
+        }
+    }
+
+    /** Returns null for a trip that has no rides, or that starts in the middle of one. */
+    static Price priceOf(Timetable timetable, Trip trip) {
+        if (trip.rideCount() == 0 || trip.startStop >= 0) {
+            return null;
+        }
+        Fares fares = timetable.fares == null ? BUILT_IN : timetable.fares;
+        Price price = new Price(trip.legs.size());
+        long freeUntil = 0;
+        int trainStart = -1;
+        for (int i = 0; i < trip.legs.size(); i++) {
+            Trip.Leg leg = trip.legs.get(i);
+            if (leg.walk) {
+                continue;
+            }
+            int route = timetable.routeOf(leg.line);
+            if (timetable.routeType[route] == 2) {
+                // Pay once, from the first station to the last.
+                int first = trainStart < 0 ? i : trainStart;
+                price.byLeg[first] = fares.trainPrice(timetable, trip.legs.get(first).fromStop, leg.toStop, price);
+                price.isTrain[i] = true;
+                trainStart = first;
+                freeUntil = 0;
+            } else {
+                int cost = fares.busPrice(timetable, route, leg.fromStop, leg.toStop, price);
+                boolean isShort = cost == fares.busPrices[0] || cost == fares.eilatPrices[0];
+                if (!isShort) {
+                    freeUntil = 0;
+                } else if (leg.from <= freeUntil) {
+                    cost = 0;
+                } else {
+                    freeUntil = leg.from + FREE_CHANGE_SECONDS;
+                }
+                price.byLeg[i] = cost;
+                trainStart = -1;
+            }
+            price.exact &= fares != BUILT_IN || leg.day < BUILT_IN_UNTIL;
+        }
+        return price;
+    }
+
+    private int busPrice(Timetable timetable, int route, int from, int to, Price price) {
+        if (routePrices != null && routePrices[route] >= 0) {
+            return routePrices[route];
+        }
+        int band = band(kilometres(timetable, from, to), BUS_BANDS_KM, price);
+        return isNearEilat(timetable, from) || isNearEilat(timetable, to) ? eilatPrices[band] : busPrices[band];
+    }
+
+    private int trainPrice(Timetable timetable, int from, int to, Price price) {
+        int index = Arrays.binarySearch(stationPairs, stationPair(timetable.stopCode[from], timetable.stopCode[to]));
+        return index >= 0
+                ? stationPairPrices[index]
+                : trainPrices[band(kilometres(timetable, from, to), TRAIN_BANDS_KM, price)];
+    }
+
+    static int stationPair(int from, int to) {
+        return from << 16 | to;
+    }
+
+    private int band(double kilometres, double[] edges, Price price) {
+        // Some city lines have one price even where they are a little over 15 km. Without the
+        // Ministry's list of those, leave more room for doubt.
+        double doubt = this == BUILT_IN ? 3 : 0.5;
+        int band = 0;
+        for (double edge : edges) {
+            if (kilometres > edge) {
+                band++;
+            }
+            price.exact &= Math.abs(kilometres - edge) > doubt;
+        }
+        return band;
+    }
+
+    private static double kilometres(Timetable timetable, int from, int to) {
+        double lat1 = Math.toRadians(timetable.stopLat[from] / 1e6);
+        double lat2 = Math.toRadians(timetable.stopLat[to] / 1e6);
+        double halfLat = Math.sin((lat2 - lat1) / 2);
+        double halfLon = Math.sin(Math.toRadians((timetable.stopLon[to] - timetable.stopLon[from]) / 1e6) / 2);
+        return 2 * 6371 * Math.asin(Math.sqrt(halfLat * halfLat + Math.cos(lat1) * Math.cos(lat2) * halfLon * halfLon));
+    }
+
+    /** Eilat and the villages beside it, but not the stops in the hills to the west. */
+    private static boolean isNearEilat(Timetable timetable, int stop) {
+        int lat = timetable.stopLat[stop];
+        return lat < 29600000 || lat < 29712000 && timetable.stopLon[stop] > 34950000;
+    }
+
+    /** For example "₪14.50" or "about ₪14.50". Empty if there is nothing to pay or to show. */
+    static String label(Context context, Timetable timetable, Trip trip) {
+        int profile = Prefs.fareProfile(context);
+        Price price = profile == HIDDEN ? null : priceOf(timetable, trip);
+        if (price == null || price.total(profile) == 0) {
+            return "";
+        }
+        return (price.exact ? "" : "about ") + format(price.total(profile));
+    }
+
+    /** How much more a trip costs than another, in agorot, or 0 if either is unknown. */
+    static int difference(Context context, Timetable timetable, Trip trip, Trip other) {
+        int profile = Prefs.fareProfile(context);
+        if (profile == HIDDEN) {
+            return 0;
+        }
+        Price price = priceOf(timetable, trip);
+        Price otherPrice = priceOf(timetable, other);
+        if (price == null && trip.rideCount() > 0 || otherPrice == null && other.rideCount() > 0) {
+            return 0;
+        }
+        return (price == null ? 0 : price.total(profile)) - (otherPrice == null ? 0 : otherPrice.total(profile));
+    }
+
+    static String format(int agorot) {
+        return "₪" + agorot / 100 + (agorot % 100 == 0 ? "" : String.format(Locale.US, ".%02d", agorot % 100));
+    }
+
+    /** What one ride of several adds to the price, or empty if there is nothing to say. */
+    static String describeLeg(Price price, int index, int profile) {
+        if (price.of(index, profile) > 0) {
+            return format(price.of(index, profile));
+        }
+        if (price.byLeg[index] > 0) {
+            return "";
+        }
+        return price.isTrain[index] ? "Same ticket" : "Free change";
+    }
+}

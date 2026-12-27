@@ -100,6 +100,9 @@ final class Timetable {
     int[] backwardStop;
     int[] backwardSeconds;
 
+    // Null in timetables from before version 1.8.
+    Fares fares;
+
     private volatile FootLinks footLinks;
 
     // Derived after loading.
@@ -237,6 +240,15 @@ final class Timetable {
         writer.writeInts(backwardStop);
         writer.writeInts(backwardSeconds);
         writer.writeInt(MAGIC);
+        // After the end, where older versions of the app don't look.
+        if (fares != null) {
+            writer.writeInts(fares.busPrices);
+            writer.writeInts(fares.eilatPrices);
+            writer.writeInts(fares.trainPrices);
+            writer.writeInts(fares.routePrices);
+            writer.writeInts(fares.stationPairs);
+            writer.writeInts(fares.stationPairPrices);
+        }
         writer.flush();
     }
 
@@ -310,6 +322,15 @@ final class Timetable {
             }
             if (buffer.getInt() != magic) {
                 throw new IOException("damaged timetable");
+            }
+            if (buffer.hasRemaining()) {
+                timetable.fares = new Fares(
+                        readInts(buffer),
+                        readInts(buffer),
+                        readInts(buffer),
+                        readInts(buffer),
+                        readInts(buffer),
+                        readInts(buffer));
             }
             timetable.buildIndexes();
             // Written by version 1.0: add what is missing and save it.

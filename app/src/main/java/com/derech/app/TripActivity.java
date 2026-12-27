@@ -319,10 +319,12 @@ public class TripActivity extends BaseActivity {
         header.addView(
                 ui.text(IsraelTime.formatTime(leave) + " – " + IsraelTime.formatTime(arrive), 26, ui.INK, Ui.MEDIUM));
         long in = leave - now;
+        String price = Fares.label(this, timetable, ride);
         String sub = Names.formatMinutes(arrive - leave)
                 + (ride.rideCount() == 0
                         ? " on foot"
                         : ride.rideCount() == 1 ? ", 1 ride" : ", " + ride.rideCount() + " rides")
+                + (price.length() == 0 ? "" : ", " + price)
                 + (ride.walkMetres() < 15
                         ? ""
                         : ", "
@@ -575,6 +577,10 @@ public class TripActivity extends BaseActivity {
                 + (platform.length() > 0 ? ", platform " + platform : "")
                 + ", "
                 + Names.lineDescription(timetable, route)));
+        String price = legPrice(index);
+        if (price.length() > 0) {
+            texts.addView(ui.text(price, 15, ui.INK, Ui.MEDIUM), ui.fillWidth(0, 3, 0, 0));
+        }
         String stopsText;
         int col = ui.MUTED;
         if (legNow.gone) {
@@ -732,6 +738,13 @@ public class TripActivity extends BaseActivity {
         }
         page.addView(card);
         page.addView(ui.divider());
+    }
+
+    /** What a ride adds to the price of a trip that has several. */
+    private String legPrice(int index) {
+        int profile = Prefs.fareProfile(this);
+        Fares.Price price = profile == Fares.HIDDEN || ride.rideCount() < 2 ? null : Fares.priceOf(timetable, ride);
+        return price == null || price.total(profile) == 0 ? "" : Fares.describeLeg(price, index, profile);
     }
 
     private View timeView(long at, boolean live, long sched) {

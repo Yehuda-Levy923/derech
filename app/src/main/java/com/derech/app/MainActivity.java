@@ -1483,11 +1483,7 @@ public class MainActivity extends Activity {
             card.addView(ui.text(RouteAims.NAME[usualAim()], 17, ui.ACCENT, Ui.MEDIUM));
             if (fast != null && !RouteAims.sameRoute(fast, trip)) {
                 card.addView(
-                        ui.text(
-                                "Against the fastest: " + RouteAims.describeCost(trip, fast, timeMode == 2),
-                                15,
-                                ui.MUTED,
-                                Ui.REGULAR),
+                        ui.text("Against the fastest: " + describeCost(trip, fast), 15, ui.MUTED, Ui.REGULAR),
                         ui.fillWidth(0, 1, 0, 6));
             }
         }
@@ -1511,13 +1507,13 @@ public class MainActivity extends Activity {
         String leaveText = !soon
                 ? day + "leave at " + IsraelTime.formatTime(trip.departure())
                 : in < 60 ? "Leave now" : "Leave in " + Names.formatMinutes(in);
-        card.addView(
-                ui.text(
-                        Character.toUpperCase(leaveText.charAt(0)) + leaveText.substring(1),
-                        22,
-                        soon && in < 180 ? ui.BAD : ui.ACCENT,
-                        Ui.BOLD),
-                ui.fillWidth(0, 12, 0, 0));
+        LinearLayout leaveRow = ui.row();
+        leaveRow.setGravity(Gravity.BOTTOM);
+        leaveRow.addView(
+                ui.text(capitalize(leaveText), 22, soon && in < 180 ? ui.BAD : ui.ACCENT, Ui.BOLD), Ui.fillWeight());
+        leaveRow.addView(
+                ui.text(Fares.label(this, timetable, trip), 18, ui.INK, Ui.MEDIUM), ui.wrapContent(10, 0, 0, 1));
+        card.addView(leaveRow, ui.fillWidth(0, 12, 0, 0));
         if (trip.rideCount() > 0) {
             Trip.Leg leg = trip.rides().get(0);
             LinearLayout footer = ui.row();
@@ -1540,6 +1536,10 @@ public class MainActivity extends Activity {
         }
         addWarnings(card, trip, now, true);
         return card;
+    }
+
+    private String describeCost(Trip trip, Trip fastest) {
+        return RouteAims.describeCost(trip, fastest, timeMode == 2, Fares.difference(this, timetable, trip, fastest));
     }
 
     private static String capitalize(String text) {
@@ -1602,8 +1602,8 @@ public class MainActivity extends Activity {
                     ui.text(
                             capitalize(
                                     sameWay.get(0) == Planner.FAST
-                                            ? RouteAims.describeCost(trip, top, timeMode == 2)
-                                            : RouteAims.describeCost(trip, fast, timeMode == 2)),
+                                            ? describeCost(trip, top)
+                                            : describeCost(trip, fast)),
                             15,
                             ui.MUTED,
                             Ui.REGULAR),
@@ -1639,7 +1639,9 @@ public class MainActivity extends Activity {
         String day = IsraelTime.dayOf(trip.departure()) == IsraelTime.dayOf(now)
                 ? ""
                 : Names.formatDate(IsraelTime.dayOf(trip.departure()), IsraelTime.dayOf(now)) + " ";
-        details.addView(
+        LinearLayout side = ui.column();
+        side.setGravity(Gravity.END);
+        side.addView(
                 ui.text(
                         in < 60 && in > -120
                                 ? "leave now"
@@ -1649,7 +1651,12 @@ public class MainActivity extends Activity {
                         15,
                         in < 180 && in > -120 ? ui.BAD : ui.ACCENT,
                         Ui.MEDIUM),
-                ui.wrapContent(10, 3, 0, 0));
+                Ui.wrapContent());
+        String price = Fares.label(this, timetable, trip);
+        if (price.length() > 0) {
+            side.addView(ui.text(price, 15, ui.INK, Ui.MEDIUM), ui.wrapContent(0, 3, 0, 0));
+        }
+        details.addView(side, ui.wrapContent(10, 3, 0, 0));
         card.addView(details, ui.fillWidth(0, 7, 0, 0));
         addWarnings(card, trip, now, false);
         return card;

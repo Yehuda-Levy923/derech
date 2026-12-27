@@ -105,6 +105,15 @@ final class Prefs {
         preferences(context).edit().putInt("aim", value).apply();
     }
 
+    /** What the passenger pays, one of the profiles in {@link Fares}. */
+    static int fareProfile(Context context) {
+        return Math.max(0, Math.min(Fares.HIDDEN, preferences(context).getInt("fare", 0)));
+    }
+
+    static void fareProfile(Context context, int value) {
+        preferences(context).edit().putInt("fare", value).apply();
+    }
+
     static boolean useTrains(Context context) {
         return preferences(context).getBoolean("trains", true);
     }

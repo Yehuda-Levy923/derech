@@ -31,8 +31,12 @@ final class RouteAims {
         return true;
     }
 
-    /** For example "12 min later, 600 m less walking". */
-    static String describeCost(Trip trip, Trip fastest, boolean by) {
+    /**
+     * For example "12 min later, 600 m less walking".
+     *
+     * @param extraPrice how much more it costs than the fastest, in agorot
+     */
+    static String describeCost(Trip trip, Trip fastest, boolean by, int extraPrice) {
         List<String> parts = new ArrayList<>();
         long later = by ? fastest.departure() - trip.departure() : trip.arrival() - fastest.arrival();
         String time = Math.abs(later) < 45
@@ -79,6 +83,10 @@ final class RouteAims {
                 ? changes
                 : trip.aim == Planner.SAFE ? risk : trip.aim == Planner.WALK ? walking : "";
         parts.add(main);
+        String price = extraPrice == 0 ? "" : Fares.format(Math.abs(extraPrice)) + (extraPrice > 0 ? " more" : " less");
+        if (extraPrice > 0) {
+            parts.add(price);
+        }
         if (lessWalking < 0) {
             parts.add(walking);
         }
@@ -94,6 +102,7 @@ final class RouteAims {
                 required++;
             }
         }
+        parts.add(price);
         parts.add(walking);
         parts.add(changes);
         parts.add(risk);

@@ -11,6 +11,7 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -145,6 +146,8 @@ final class GtfsImporter {
         "calendar.txt",
         "calendar_dates.txt",
         "trips.txt",
+        "fare_attributes.txt",
+        "fare_rules.txt",
         "stops.txt",
         "stop_times.txt",
         "shapes.txt",
@@ -264,6 +267,7 @@ final class GtfsImporter {
         readRoutes();
         readCalendar();
         readTrips();
+        readFares();
         readStops();
         readStopTimes();
         // Keep the current timetable rather than replace it with a mostly unreadable one.
@@ -484,6 +488,81 @@ final class GtfsImporter {
             }
         }
         return clean(description.substring(start, end));
+    }
+
+    /**
+     * Reads the price list, the lines that have one price for any distance, and the price between
+     * each two railway stations. Other prices go by distance, so their rules aren't needed.
+     */
+    private void readFares() throws IOException {
+        CsvReader csv = open("fare_attributes.txt", false);
+        if (csv == null) {
+            return;
+        }
+        int fareColumn = csv.column("fare_id");
+        int priceColumn = csv.column("price");
+        Map<Integer, Integer> prices = new HashMap<>();
+        while (csv.next()) {
+            prices.put(csv.integer(fareColumn, 0), (int) Math.round(csv.decimal(priceColumn) * 100));
+        }
+        finish(csv, "Reading prices");
+        int[] busPrices = priceList(prices, 201, 202, 204, 205, 206);
+        int[] trainPrices = priceList(prices, 211, 212, 213, 214, 215);
+        int[] eilatPrices = priceList(prices, 221, 222, 224, 225, 226);
+        csv = open("fare_rules.txt", false);
+        if (csv == null) {
+            return;
+        }
+        fareColumn = csv.column("fare_id");
+        int routeColumn = csv.column("route_id");
+        int fromColumn = csv.column("origin_id");
+        int toColumn = csv.column("destination_id");
+        int[] routePrices = new int[timetable.routeType.length];
+        Arrays.fill(routePrices, -1);
+        IntList pairs = new IntList(5000);
+        IntList pairPrices = new IntList(5000);
+        int rows = 0;
+        while (csv.next()) {
+            if ((++rows & 65535) == 0) {
+                reportProgress(csv, "Reading prices");
+            }
+            int fare = csv.integer(fareColumn, 0);
+            if (csv.isEmpty(fromColumn) && csv.isEmpty(toColumn)) {
+                int route = routeIds.get(csv.hash(routeColumn));
+                if (route >= 0) {
+                    routePrices[route] = prices.getOrDefault(fare, -1);
+                }
+            } else if (fare > 210 && fare < 220) {
+                pairs.add(Fares.stationPair(csv.integer(fromColumn, 0), csv.integer(toColumn, 0)));
+                pairPrices.add(prices.getOrDefault(fare, -1));
+            }
+        }
+        finish(csv, "Reading prices");
+        if (busPrices == null || trainPrices == null || eilatPrices == null) {
+            return;
+        }
+        long[] sorted = new long[pairs.size];
+        for (int i = 0; i < sorted.length; i++) {
+            sorted[i] = (long) pairs.items[i] << 32 | pairPrices.items[i];
+        }
+        Arrays.sort(sorted);
+        for (int i = 0; i < sorted.length; i++) {
+            pairs.items[i] = (int) (sorted[i] >> 32);
+            pairPrices.items[i] = (int) sorted[i];
+        }
+        timetable.fares = new Fares(busPrices, eilatPrices, trainPrices, routePrices, pairs.trim(), pairPrices.trim());
+    }
+
+    /** Returns null if a price is missing. */
+    private static int[] priceList(Map<Integer, Integer> prices, int... fares) {
+        int[] list = new int[fares.length];
+        for (int i = 0; i < fares.length; i++) {
+            list[i] = prices.getOrDefault(fares[i], 0);
+            if (list[i] <= 0) {
+                return null;
+            }
+        }
+        return list;
     }
 
     private void readStops() throws IOException {

@@ -126,6 +126,14 @@ public class SettingsActivity extends Activity {
                 "Israel Railways as well as buses and light rail",
                 Prefs.useTrains(this),
                 (button, on) -> Prefs.useTrains(this, on));
+        int profile = Prefs.fareProfile(this);
+        addRow("Prices", Fares.PROFILE_NAME[profile] + ". " + Fares.PROFILE_DESCRIPTION[profile], view -> {
+            String[] names = new String[Fares.PROFILE_NAME.length];
+            for (int i = 0; i < names.length; i++) {
+                names[i] = Fares.PROFILE_NAME[i] + "\n" + Fares.PROFILE_DESCRIPTION[i];
+            }
+            showChoices("What you pay", names, profile, choice -> Prefs.fareProfile(this, choice));
+        });
         addSwitch(
                 "Real footpaths between stops",
                 "Times each change by the streets, from OpenStreetMap. Only the two stops are sent,"
@@ -293,6 +301,9 @@ public class SettingsActivity extends Activity {
                         + " project.\n\n"
                         + "Arrival times at a stop, trains included: the Ministry's own"
                         + " predictions, through curlbus.app.\n\n"
+                        + "Prices: the Ministry's price list, for paying ride by ride. Short"
+                        + " rides within 90 minutes count as one. A price marked \"about\""
+                        + " is close to where a dearer one starts.\n\n"
                         + "● Live means a bus or train is reporting right now. ○"
                         + " Scheduled only means nothing is, so go by the timetable"
                         + " with care. A bus that should be on the road and isn't"

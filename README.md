@@ -31,6 +31,7 @@ After that, Derech tells you when there's a new version, and you tap Update.
 ## Features
 
 - Finds the fastest route with any number of changes, leaving now, leaving later or arriving by a time.
+- Says what each route costs, with free changes and discounts counted.
 - Can also look for less walking, fewer changes, or a lower chance of missing a bus.
 - Follows your ride and tells you when to leave, when the bus is coming and when to get off. If you miss a change, it finds a new route.
 - Shows live buses on a map, and the next departures at any stop, in the app or in a widget.
@@ -55,12 +56,14 @@ The code is in `app/src/main/java/com/derech/app`. Good places to start:
 
 - `GtfsImporter` turns the Ministry's GTFS feed (about 700 MB of text) into one compact file, and `Timetable` reads it.
 - `Planner` finds the routes, using [RAPTOR](https://www.microsoft.com/en-us/research/?p=162045).
+- `Fares` works out what a route costs.
 - `LiveFeed` matches live bus positions to the timetable.
 - `GuideService` follows a ride in the background.
 
 ## Data
 
 - Timetable: [Ministry of Transport](https://gtfs.mot.gov.il/), with [Mobility Database](https://mobilitydatabase.org) as a backup
+- Prices: the Ministry's fare files, checked against its [price list](https://bus.gov.il/FaresDistance)
 - Live positions: [Open Bus](https://open-bus-siri-requester.hasadna.org.il/) by Hasadna
 - Predicted arrivals: [curlbus](https://curlbus.app/)
 - Walking directions: the [OpenStreetMap routing server](https://routing.openstreetmap.de) run by FOSSGIS
