@@ -1,7 +1,8 @@
 {
-  "code": 9,
-  "name": "1.7",
-  "what": "Choose the least walking, the fewest changes or the safest route. Warns sooner when a late bus puts your trip at risk, with a better way. Swipe through the steps of a ride. You can update during a ride.",
-  "size": 419870,
-  "sha256": "462f88bad13888b57dd6cbdc725c6f2d073e84d0bef2a492d694346d8d867266"
+  "code": 10,
+  "name": "1.8",
+  "what": "Shows what each route costs, with free changes counted. Set your discount in Settings, under Prices. Updating is more reliable.",
+  "size": 436254,
+  "sha256": "b76ca1e79cb4ffef749de2f9f30cb06c82e552c02e4152733f62f65f1b98f04b",
+  "at": "e2201a0602d11bf803969625f28946de3241b384"
 }
