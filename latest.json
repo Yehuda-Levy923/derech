@@ -1,8 +1,8 @@
 {
-  "code": 10,
-  "name": "1.8",
-  "what": "Shows what each route costs, with free changes counted. Set your discount in Settings, under Prices. Updating is more reliable.",
-  "size": 436254,
-  "sha256": "b76ca1e79cb4ffef749de2f9f30cb06c82e552c02e4152733f62f65f1b98f04b",
-  "at": "e2201a0602d11bf803969625f28946de3241b384"
+  "code": 11,
+  "name": "1.9",
+  "what": "A new Cheapest route. Pick the kind of route right on the results. Settings are shorter, and what you set once is under More settings.",
+  "size": 444446,
+  "sha256": "c17d0eb1cccf55e745cb77d17c9fa6ed5fc34543ff6d5db27ecbab56047a1641",
+  "at": "0cda0d7fd97ba95206723d86c7171dfe5dc4da7e"
 }
