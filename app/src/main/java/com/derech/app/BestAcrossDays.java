@@ -318,7 +318,10 @@ final class BestAcrossDays {
     }
 
     /** The best of some times. The risk is only worked out for those that could win. */
-    private Total bestOf(List<Total> sorted) {
+    private Total bestOf(List<Total> totals) {
+        // Some may have been compared before, which changes their score.
+        List<Total> sorted = new ArrayList<>(totals);
+        Collections.sort(sorted, BestAcrossDays::compare);
         Total lowest = null;
         List<Total> likely = new ArrayList<>();
         for (Total total : sorted) {
@@ -355,9 +358,14 @@ final class BestAcrossDays {
             addUp(total);
             for (int i = 0; i < total.picks.length; i++) {
                 Option pick = total.picks[i];
-                if (pick != null && !pick.trip.riskAssessed) {
-                    searches.get(i).assessRisks(pick.trip);
-                    pick.score = searches.get(i).lowestScore(pick.trip);
+                if (pick == null) {
+                    continue;
+                }
+                searches.get(i).assessRisks(pick.trip);
+                // The risk may have been known since the search for the best trip of that day.
+                double score = searches.get(i).lowestScore(pick.trip);
+                if (score != pick.score) {
+                    pick.score = score;
                     isChanged = true;
                 }
             }
