@@ -1,8 +1,8 @@
 {
-  "code": 18,
-  "name": "2.4.1",
-  "what": "Best time is now at the right end of its row, after Safest.",
+  "code": 19,
+  "name": "2.4.2",
+  "what": "Best time over several days: the other times it shows now always count the chance of missing a bus.",
   "size": 473118,
-  "sha256": "4fba05c75366fae82470ebbcfc503d2bba1cb7504be3c20ecc6070145603fb06",
-  "at": "680e0df6aa20468713942a1cf5e732107f25365c"
+  "sha256": "7b129e969d6d11487ba3d648d3dfc3eaa1e507a65092312988f7d9fe6213dedd",
+  "at": "b6a9ce4e99435c982ea93ff2cd64e32c4a3b0d34"
 }
