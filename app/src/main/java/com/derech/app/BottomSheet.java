@@ -198,30 +198,73 @@ final class BottomSheet extends Dialog {
         void onRangeSet(TimeRange range);
     }
 
-    /** Picks a day and the times to leave between, or any time that day. */
+    /** Picks a day or several and the times to leave between, or any time then. */
     static final class RangeSheet {
         BottomSheet sheet;
         RangeChoice choice;
         private WheelPicker day;
         private WheelPicker from;
         private WheelPicker to;
+        private TextView dayLabel;
+        private LinearLayout week;
+        private LinearLayout modes;
         private TextView anyTimeButton;
 
         void showWheels() {
             day.setRows(choice.dayNames(), choice.day);
             from.setRows(choice.startNames(), choice.from);
             to.setRows(choice.endNames(), choice.to);
+            day.setVisibility(choice.isSeveralDays ? View.GONE : View.VISIBLE);
+            dayLabel.setVisibility(day.getVisibility());
+            showDays();
             String dayName = choice.dayNames()[choice.day];
-            anyTimeButton.setText("Any time " + (choice.day < 2 ? dayName.toLowerCase(Locale.US) : dayName));
+            anyTimeButton.setText("Any time "
+                    + (choice.isSeveralDays
+                            ? "on those days"
+                            : choice.day < 2 ? dayName.toLowerCase(Locale.US) : dayName));
+        }
+
+        private void showDays() {
+            modes.removeAllViews();
+            week.removeAllViews();
+            // With one day left in the timetable there is nothing to choose.
+            if (choice.week.length < 2) {
+                return;
+            }
+            Ui ui = sheet.ui;
+            modes.addView(ui.segmented(new String[] {"One day", "Several days"}, choice.isSeveralDays ? 1 : 0, mode -> {
+                choice.selectSeveralDays(mode == 1);
+                showWheels();
+            }));
+            if (!choice.isSeveralDays) {
+                return;
+            }
+            for (int i = 0; i < choice.week.length; i++) {
+                int index = i;
+                boolean isPicked = choice.isPicked[i];
+                int date = IsraelTime.yearMonthDay(choice.week[i])[2];
+                String weekday = Names.shortDayName(IsraelTime.weekday(choice.week[i]));
+                TextView cell = ui.text(weekday + "\n" + date, 15, isPicked ? ui.ON_ACCENT : ui.INK, Ui.MEDIUM);
+                cell.setGravity(Gravity.CENTER);
+                cell.setMinHeight(ui.dp(52));
+                cell.setSelected(isPicked);
+                ui.tappable(cell, isPicked ? ui.ACCENT : ui.SURFACE, view -> {
+                    choice.togglePicked(index);
+                    showDays();
+                });
+                LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(0, -1, 1);
+                place.leftMargin = i == 0 ? 0 : ui.dp(2);
+                week.addView(cell, place);
+            }
         }
     }
 
-    static RangeSheet pickRange(Activity activity, TimeRange wanted, int lastDay, RangeListener on) {
+    static RangeSheet pickRange(Activity activity, TimeRange wanted, int weekdays, int lastDay, RangeListener on) {
         RangeSheet controls = new RangeSheet();
         BottomSheet sheet = new BottomSheet(activity, "Best time to leave");
         Ui ui = sheet.ui;
         controls.sheet = sheet;
-        controls.choice = new RangeChoice(AppData.now(), lastDay, wanted);
+        controls.choice = new RangeChoice(AppData.now(), lastDay, wanted, weekdays);
         controls.day = new WheelPicker(ui, "Day", 1, index -> {
             controls.choice.selectDay(index);
             controls.showWheels();
@@ -239,9 +282,16 @@ final class BottomSheet extends Dialog {
             float weight = i == 0 ? 1.4f : 1;
             TextView label = ui.small(names[i]);
             label.setGravity(Gravity.CENTER);
+            if (i == 0) {
+                controls.dayLabel = label;
+            }
             labels.addView(label, new LinearLayout.LayoutParams(0, -2, weight));
             row.addView(wheels[i], new LinearLayout.LayoutParams(0, -2, weight));
         }
+        controls.modes = ui.column();
+        controls.week = ui.row();
+        sheet.list.addView(controls.modes, ui.fillWidth(16, 0, 16, 0));
+        sheet.list.addView(controls.week, ui.fillWidth(16, 2, 16, 10));
         sheet.list.addView(labels, ui.fillWidth(16, 0, 16, 0));
         sheet.list.addView(withBand(ui, row), ui.fillWidth(16, 0, 16, 12));
         sheet.list.addView(
@@ -252,7 +302,7 @@ final class BottomSheet extends Dialog {
                 ui.fillWidth(16, 0, 16, 2));
         controls.anyTimeButton = ui.secondaryButton("", view -> {
             sheet.dismiss();
-            on.onRangeSet(TimeRange.anyTime(controls.choice.days[controls.choice.day]));
+            on.onRangeSet(TimeRange.anyTime(controls.choice.selectedDays()));
         });
         sheet.list.addView(controls.anyTimeButton, ui.fillWidth(16, 0, 16, 4));
         controls.showWheels();

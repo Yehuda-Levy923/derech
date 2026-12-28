@@ -31,7 +31,8 @@ After that, Derech tells you when there's a new version, and you tap Update.
 ## Features
 
 - Finds the fastest route with any number of changes, leaving now, leaving later or arriving by a time.
-- Finds the best time to leave between two times or any time that day, and says when waiting a little makes the trip shorter.
+- Finds the best time to leave between two times or any time that day, on one day or for several days at once.
+- Says when waiting a little makes the trip shorter.
 - Says what each route costs, with free changes and discounts counted.
 - Can also look for the lowest price, less walking, fewer changes, or a lower chance of missing a bus.
 - Follows your ride and tells you when to leave, when the bus is coming and when to get off. If you miss a change, it finds a new route.

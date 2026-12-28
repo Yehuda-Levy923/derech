@@ -230,6 +230,19 @@ final class Prefs {
                 .apply();
     }
 
+    /** The weekdays last chosen for the best time to leave, one bit each from Sunday. At first Sunday to Thursday. */
+    static int lastWeekdays(Context context) {
+        return preferences(context).getInt("rangeDays", 0b11111);
+    }
+
+    static void lastWeekdays(Context context, int[] days) {
+        int weekdays = 0;
+        for (int day : days) {
+            weekdays |= 1 << IsraelTime.weekday(day);
+        }
+        preferences(context).edit().putInt("rangeDays", weekdays).apply();
+    }
+
     static int alertMinutes(Context context) {
         return preferences(context).getInt("early", 120);
     }
