@@ -65,6 +65,8 @@ final class Planner {
     // How many feeder buses to try per transfer in a backward search.
     static final int MAX_FEEDERS = 6;
     private static final int REMOVED = -2;
+    // The longest way to offer walking for all of it, in metres.
+    private static final int MOST_WALKING = 4000;
 
     private static final ExecutorService POOL = Executors.newFixedThreadPool(3, task -> {
         Thread thread = new Thread(task, "routes");
@@ -1645,7 +1647,7 @@ final class Planner {
         List<Trip> trips = new ArrayList<>();
         int time = (int) (when - baseMidnight);
         int count = 0;
-        if (metres * DETOUR <= 4000) {
+        if (metres * DETOUR <= MOST_WALKING) {
             Trip walkOnly = new Trip();
             int seconds = walkSecondsFor(metres);
             walkOnly.legs.add(
@@ -1674,6 +1676,13 @@ final class Planner {
             time = (int) (trip.arrival() - baseMidnight) - 30;
         }
         return sorted(trips, arriveBy);
+    }
+
+    /** How long walking all the way takes in seconds, or {@link #INFINITY} if it's too far. */
+    int walkingSeconds(double lat1, double lon1, double lat2, double lon2) {
+        int metres =
+                (int) Math.hypot(Timetable.toX(lon2) - Timetable.toX(lon1), Timetable.toY(lat2) - Timetable.toY(lat1));
+        return metres * DETOUR <= MOST_WALKING ? walkSecondsFor(metres) : INFINITY;
     }
 
     /**
@@ -2044,7 +2053,7 @@ final class Planner {
         waitedSeconds = 0;
         // Walking all the way has no transfers and no risk, so consider it if it isn't far.
         int metres = (int) Math.hypot(x2 - x1, y2 - y1);
-        if (metres * DETOUR <= 4000 && !isCancelled()) {
+        if (metres * DETOUR <= MOST_WALKING && !isCancelled()) {
             int seconds = walkSecondsFor(metres);
             Trip walkOnly = new Trip();
             walkOnly.legs.add(
