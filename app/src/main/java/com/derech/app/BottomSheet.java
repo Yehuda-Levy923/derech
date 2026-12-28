@@ -226,11 +226,11 @@ final class BottomSheet extends Dialog {
             controls.choice.selectDay(index);
             controls.showWheels();
         });
-        controls.from = new WheelPicker(ui, "From", 2, index -> {
+        controls.from = new WheelPicker(ui, "From", 60, index -> {
             controls.choice.selectFrom(index);
             controls.showWheels();
         });
-        controls.to = new WheelPicker(ui, "To", 2, index -> controls.choice.to = index);
+        controls.to = new WheelPicker(ui, "To", 60, index -> controls.choice.to = index);
         LinearLayout labels = ui.row();
         LinearLayout row = ui.row();
         String[] names = {"", "from", "to"};

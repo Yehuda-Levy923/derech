@@ -69,7 +69,11 @@ public class Wake extends BroadcastReceiver {
         if (Prefs.leaveAlert(context).length() == 0) {
             return;
         }
-        context.startForegroundService(new Intent(context, LeaveService.class));
+        try {
+            context.startForegroundService(new Intent(context, LeaveService.class));
+        } catch (IllegalStateException e) {
+            LeaveService.notifyPaused(context);
+        }
     }
 
     /** Returns null if the location is unknown or the user is already home. */

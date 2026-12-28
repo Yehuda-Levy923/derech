@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.MotionEvent;
 
 /** Base for screens that need the timetable: loads it, then refreshes while visible. */
 abstract class BaseActivity extends Activity {
@@ -11,6 +12,7 @@ abstract class BaseActivity extends Activity {
     Timetable timetable;
     Lines lines;
     private boolean started;
+    final Stillness stillness = new Stillness();
 
     /** Lets a screen outside this hierarchy reuse the shared row views. */
     void adopt(Ui ui) {
@@ -32,6 +34,7 @@ abstract class BaseActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        stillness.watch(getWindow().getDecorView());
         ui = new Ui(this);
         timetable = AppData.timetable;
         lines = AppData.lines;
@@ -122,11 +125,22 @@ abstract class BaseActivity extends Activity {
     void runInBackground(Runnable background, Runnable afterwards) {
         AppData.BACKGROUND.execute(() -> {
             background.run();
-            AppData.onMainThread(() -> {
-                if (!isFinishing() && !isDestroyed()) {
-                    afterwards.run();
-                }
-            });
+            AppData.onMainThread(() -> redraw(afterwards));
         });
+    }
+
+    /** Runs a redraw nobody asked for, once nothing moves. */
+    void redraw(Runnable redraw) {
+        stillness.run(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                redraw.run();
+            }
+        });
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        stillness.onTouch(event);
+        return super.dispatchTouchEvent(event);
     }
 }

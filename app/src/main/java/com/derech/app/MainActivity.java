@@ -11,6 +11,7 @@ import android.text.SpannableString;
 import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
@@ -56,6 +57,10 @@ public class MainActivity extends Activity {
     private static int currentAim = -1;
     private static String searchedWith;
     private HorizontalScrollView aimChips;
+    // Where the user scrolled the kinds to, or -1 to start with the chosen one in view.
+    private int savedChipScroll = -1;
+    private final Stillness stillness = new Stillness();
+    private boolean redrawWaiting;
     // Best trip for each aim, once compared.
     private static final Trip[] tripByAim = new Trip[Planner.AIMS];
     // When each was last searched for, or 0.
@@ -162,6 +167,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (CrashLog.isAny(this)) {
+            startActivity(new Intent(this, CrashActivity.class));
+            if (CrashLog.wasEarly(this)) {
+                finish();
+                return;
+            }
+        }
         // Load the timetable in the background while the screen is drawn.
         Context app = getApplicationContext();
         if (AppData.timetable != null) {
@@ -190,6 +202,7 @@ public class MainActivity extends Activity {
         tabs = ui.row();
         root.addView(tabs);
         ui.setContent(this, root);
+        stillness.watch(root);
         if (browseTab < 0) {
             browseTab = Prefs.browseTab(this);
         }
@@ -331,7 +344,7 @@ public class MainActivity extends Activity {
                 renderRoute();
                 startSearch();
             } else if (currentTab == 0 && to == null) {
-                renderStarredStrip();
+                stillness.run(MainActivity.this::renderStarredStrip);
             }
             if (currentTab == 0 && timeMode == BEST_TIME) {
                 checkBestTime();
@@ -467,6 +480,26 @@ public class MainActivity extends Activity {
         body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     }
 
+    /** Shows what a search in the background has found. */
+    private void redrawResults() {
+        if (redrawWaiting) {
+            return;
+        }
+        redrawWaiting = true;
+        stillness.run(() -> {
+            redrawWaiting = false;
+            if (started && currentTab == 0) {
+                renderRoute();
+            }
+        });
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        stillness.onTouch(event);
+        return super.dispatchTouchEvent(event);
+    }
+
     private void renderRoute() {
         if (to == null && placeFinder != null && placeFinder.input.getParent() != null) {
             renderStarredStrip();
@@ -477,8 +510,12 @@ public class MainActivity extends Activity {
             }
             return;
         }
-        if (routeScroll != null) {
+        // A view that was replaced before it got a size has no position of its own yet.
+        if (routeScroll != null && routeScroll.isLaidOut()) {
             savedScroll = routeScroll.getScrollY();
+        }
+        if (aimChips != null && aimChips.isLaidOut()) {
+            savedChipScroll = aimChips.getScrollX();
         }
         body.removeAllViews();
         LinearLayout column = ui.column();
@@ -647,7 +684,7 @@ public class MainActivity extends Activity {
                         loadingStarred = false;
                     }
                     if (started && currentTab == 0 && to == null) {
-                        renderStarredStrip();
+                        stillness.run(this::renderStarredStrip);
                     }
                 });
             }
@@ -705,6 +742,7 @@ public class MainActivity extends Activity {
         savedScroll = 0;
         currentAim = -1;
         aimChips = null;
+        savedChipScroll = -1;
         renderRoute();
     }
 
@@ -719,9 +757,12 @@ public class MainActivity extends Activity {
         scroll.addView(content);
         routeScroll = scroll;
         body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        int savedPosition = trips == null ? 0 : savedScroll;
+        if (trips == null) {
+            savedScroll = 0;
+        }
+        int savedPosition = savedScroll;
         if (savedPosition > 0) {
-            scroll.post(() -> routeScroll.scrollTo(0, savedPosition));
+            Stillness.scrollWhenLaidOut(scroll, () -> scroll.scrollTo(0, savedPosition));
         }
         if (to != null && trips == null && !planning && !waitingForLocation && message == null && timetable != null) {
             startSearch();
@@ -877,9 +918,7 @@ public class MainActivity extends Activity {
                 trempOffers = found;
                 trempOffersTrip = trip;
                 trempOffersAt = now;
-                if (started && currentTab == 0) {
-                    renderRoute();
-                }
+                redrawResults();
             });
         });
     }
@@ -1442,9 +1481,7 @@ public class MainActivity extends Activity {
                 return;
             }
             bestTime = best;
-            if (started && currentTab == 0) {
-                renderRoute();
-            }
+            redrawResults();
         });
     }
 
@@ -1458,9 +1495,7 @@ public class MainActivity extends Activity {
             if (aim == Planner.FAST) {
                 fastestTrips = fastest;
             }
-            if (started && currentTab == 0) {
-                renderRoute();
-            }
+            redrawResults();
         });
     }
 
@@ -1596,9 +1631,7 @@ public class MainActivity extends Activity {
             if (found.isEmpty() && !last) {
                 return;
             }
-            if (started && currentTab == 0) {
-                renderRoute();
-            }
+            redrawResults();
             if (last) {
                 loadTrempOffers();
                 loadFootpaths(generation, found);
@@ -1937,11 +1970,13 @@ public class MainActivity extends Activity {
         scroller.addView(row);
         list.addView(scroller, ui.fillWidth(0, 10, 0, 0));
         // Stay where the user scrolled to, or start with the chosen one in view.
-        int position = aimChips == null ? -1 : aimChips.getScrollX();
+        int position = savedChipScroll;
         aimChips = scroller;
         View first = chosen;
-        scroller.post(() -> scroller.scrollTo(
-                position >= 0 ? position : first == null ? 0 : Math.max(0, first.getLeft() - ui.dp(60)), 0));
+        Stillness.scrollWhenLaidOut(
+                scroller,
+                () -> scroller.scrollTo(
+                        position >= 0 ? position : first == null ? 0 : Math.max(0, first.getLeft() - ui.dp(60)), 0));
         if (timeMode == BEST_TIME) {
             addRangeRow(list);
         } else if (usualAim() != Prefs.aim(this)) {

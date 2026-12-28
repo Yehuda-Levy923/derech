@@ -2452,8 +2452,8 @@ final class Planner {
      * @param arriveBy the time that matters, or 0 to compare with the planned arrival
      */
     void assessRisks(Trip trip, double lat2, double lon2, long from, long arriveBy) {
-        trip.risks.clear();
-        trip.riskCost = 0;
+        List<Trip.Risk> risks = new ArrayList<>();
+        double riskCost = 0;
         long now = this.currentTime == 0 ? trip.departure() : this.currentTime;
         long walkSeconds = 0;
         long target = arriveBy > 0 ? arriveBy : trip.arrival();
@@ -2501,13 +2501,15 @@ final class Planner {
                         ? STRANDED_SECONDS
                         : Math.max(0, Math.min(STRANDED_SECONDS, risk.alternative.arrival() - target));
                 risk.firstBus = arriving == null;
-                trip.risks.add(risk);
-                trip.riskCost += reachedChance * missCost(chance, risk.delayIfMissed);
+                risks.add(risk);
+                riskCost += reachedChance * missCost(chance, risk.delayIfMissed);
                 reachedChance *= 1 - chance;
             }
             arriving = leg;
             walkSeconds = 0;
         }
+        trip.risks = risks;
+        trip.riskCost = riskCost;
         trip.riskAssessed = true;
     }
 

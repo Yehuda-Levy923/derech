@@ -11,11 +11,11 @@ import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.DecelerateInterpolator;
 
-/** A vertical wheel picker. A fling stops at round values; a slow drag stops at any. */
+/** A vertical wheel picker. A fling stops at round minutes; a slow drag stops at any. */
 final class WheelPicker extends View {
     private final Ui ui;
     private final String label;
-    private final int wrapCount;
+    private final int roundMinutes;
     private String[] rows = {""};
     private float offset;
     private int selected;
@@ -31,11 +31,11 @@ final class WheelPicker extends View {
         void onSelected(int index);
     }
 
-    WheelPicker(Ui ui, String label, int round, Listener on) {
+    WheelPicker(Ui ui, String label, int roundMinutes, Listener on) {
         super(ui.context);
         this.ui = ui;
         this.label = label;
-        this.wrapCount = round;
+        this.roundMinutes = roundMinutes;
         this.listener = on;
         paint.setTextAlign(Paint.Align.CENTER);
         setFocusable(true);
@@ -123,7 +123,7 @@ final class WheelPicker extends View {
                     return true;
                 }
                 int to = Math.round(offset - speed / rowHeight() * 0.22f);
-                if (Math.abs(speed) > ui.dp(350) && wrapCount > 1) {
+                if (Math.abs(speed) > ui.dp(350) && roundMinutes > 1) {
                     to = nearestTo(to);
                 }
                 scrollToRow(to);
@@ -145,14 +145,20 @@ final class WheelPicker extends View {
 
     private int nearestTo(int index) {
         index = Math.max(0, Math.min(rows.length - 1, index));
-        for (int distance = 0; distance < wrapCount; distance++) {
+        for (int distance = 0; distance < rows.length; distance++) {
             for (int candidate : new int[] {index - distance, index + distance}) {
-                if (candidate >= 0 && candidate < rows.length && Integer.parseInt(rows[candidate]) % wrapCount == 0) {
+                if (candidate >= 0 && candidate < rows.length && isRound(rows[candidate])) {
                     return candidate;
                 }
             }
         }
         return index;
+    }
+
+    /** Takes minutes such as "05", times such as "9:30", and "Now". */
+    private boolean isRound(String row) {
+        String minutes = row.substring(row.indexOf(':') + 1);
+        return !Character.isDigit(minutes.charAt(0)) || Integer.parseInt(minutes) % roundMinutes == 0;
     }
 
     private void scrollToRow(int index) {

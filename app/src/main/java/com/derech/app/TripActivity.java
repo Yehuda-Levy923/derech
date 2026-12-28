@@ -180,12 +180,12 @@ public class TripActivity extends BaseActivity {
                 return;
             }
             Footpaths.apply(timetable);
-            AppData.onMainThread(() -> {
-                if (!isDestroyed() && ride == was) {
+            AppData.onMainThread(() -> redraw(() -> {
+                if (ride == was) {
                     showTrip();
                     render();
                 }
-            });
+            }));
         });
     }
 
@@ -231,11 +231,7 @@ public class TripActivity extends BaseActivity {
                         }
                         arrivals = codes.isEmpty() ? null : AppData.arrivalsAt(codes);
                     }
-                    AppData.onMainThread(() -> {
-                        if (!isDestroyed()) {
-                            render();
-                        }
-                    });
+                    AppData.onMainThread(() -> redraw(this::render));
                     loadAlternatives(now);
                 },
                 () -> {

@@ -38,7 +38,7 @@ After that, Derech tells you when there's a new version, and you tap Update.
 - Shows live buses on a map, and the next departures at any stop, in the app or in a widget.
 - Finds the last way home before Shabbat, holidays and the end of the day.
 
-Routes are calculated on the phone. There is no account and no tracking.
+Routes are calculated on the phone. There is no account and no tracking. If the app crashes, the reason stays on the phone unless you share it.
 
 ## Building
 

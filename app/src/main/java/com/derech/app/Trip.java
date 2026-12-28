@@ -15,7 +15,8 @@ final class Trip {
     // What it was chosen for, one of the aims in {@link Planner}.
     int aim;
 
-    final List<Risk> risks = new ArrayList<>();
+    // Replaced as a whole, since the trip may be on screen while its risks are assessed again.
+    volatile List<Risk> risks = new ArrayList<>();
     boolean riskAssessed;
     // Combined cost of all risks, in seconds.
     double riskCost;

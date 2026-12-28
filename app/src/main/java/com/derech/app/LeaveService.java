@@ -50,10 +50,17 @@ public class LeaveService extends Service {
     public int onStartCommand(Intent intent, int flags, int id) {
         Notification notification =
                 Notifications.build(this, "watch", 3, "Watching for when to leave", "Checking the bus…", null, null);
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(3, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        } else {
-            startForeground(3, notification);
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(3, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(3, notification);
+            }
+        } catch (IllegalStateException e) {
+            // Android restarted the service at a time when it may not run.
+            notifyPaused(this);
+            stopSelf();
+            return START_NOT_STICKY;
         }
         if (intent != null && "stop".equals(intent.getAction())) {
             Prefs.leaveAlert(this, "");
@@ -74,6 +81,20 @@ public class LeaveService extends Service {
             }
         }.start();
         return START_STICKY;
+    }
+
+    /** Shown when Android doesn't let the app watch the bus. */
+    static void notifyPaused(Context context) {
+        if (Prefs.leaveAlert(context).length() > 0) {
+            Notifications.show(
+                    context,
+                    "leave",
+                    60,
+                    "Check when to leave",
+                    "Android stopped Derech from watching your bus. Tap for live times.",
+                    new Intent(context, MainActivity.class),
+                    null);
+        }
     }
 
     /** What to tell the user now, and when to check again. */

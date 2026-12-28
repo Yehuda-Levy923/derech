@@ -32,6 +32,7 @@ public class StopActivity extends BaseActivity {
     private boolean scrollToNow;
 
     private HorizontalScrollView lineChips;
+    private int savedChipScroll;
 
     @Override
     void onTimetableReady(Bundle state) {
@@ -172,6 +173,9 @@ public class StopActivity extends BaseActivity {
     }
 
     private void render() {
+        if (lineChips != null && lineChips.isLaidOut()) {
+            savedChipScroll = lineChips.getScrollX();
+        }
         top.removeAllViews();
         LinearLayout pick = ui.segmented(new String[] {"Coming up", "Full timetable"}, mode, choice -> {
             mode = choice;
@@ -215,15 +219,9 @@ public class StopActivity extends BaseActivity {
                         }));
             }
             scroller.addView(chipRow);
-            int keep = lineChips == null ? 0 : lineChips.getScrollX();
             lineChips = scroller;
             top.addView(scroller, ui.fillWidth(0, 0, 0, 8));
-            int firstShown = keep;
-            scroller.post(() -> {
-                if (lineChips != null) {
-                    lineChips.scrollTo(firstShown, 0);
-                }
-            });
+            Stillness.scrollWhenLaidOut(scroller, () -> scroller.scrollTo(savedChipScroll, 0));
         }
         this.departures.removeAllViews();
         long now = AppData.now();

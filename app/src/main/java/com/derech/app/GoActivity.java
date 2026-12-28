@@ -118,7 +118,7 @@ public class GoActivity extends BaseActivity {
     void refresh() {
         if (swipeArea != null) {
             GuideService.onAppVisible(this);
-            render();
+            redraw(this::render);
         }
     }
 
