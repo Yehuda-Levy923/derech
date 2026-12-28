@@ -81,6 +81,9 @@ final class Planner {
     private final long[] dayMidnights = new long[4];
 
     volatile boolean cancelled;
+    // Between which times to start searches for successive departures.
+    private int firstStart = -INFINITY;
+    private int lastStart = INFINITY;
     // The search this one runs a part of, if any.
     private Planner parent;
 
@@ -1650,7 +1653,7 @@ final class Planner {
             trips.add(walkOnly);
         }
         if (!arriveBy) {
-            planDepartures(trips, x1, y1, x2, y2, time, wanted, listener);
+            planDepartures(trips, x1, y1, x2, y2, Math.max(time, firstStart), wanted, listener);
             return sorted(trips, false);
         }
         for (int tries = 0; count < wanted && tries < wanted * 2 && !isCancelled(); tries++) {
@@ -1674,6 +1677,27 @@ final class Planner {
     }
 
     /**
+     * Finds the departures between two times, one after another.
+     *
+     * @param when since when the rider could have left, which makes the first bus easier to catch
+     * @param most how many to find
+     */
+    List<Trip> departures(
+            double lat1, double lon1, double lat2, double lon2, long when, long from, long until, int most) {
+        firstStart = (int) (from - baseMidnight);
+        lastStart = (int) (until - baseMidnight);
+        List<Trip> departures = new ArrayList<>();
+        for (Trip trip : plan(lat1, lon1, lat2, lon2, when, false, most, null)) {
+            if (trip.rideCount() > 0 && !trip.fewerRides && trip.departure() <= until) {
+                departures.add(trip);
+            }
+        }
+        firstStart = -INFINITY;
+        lastStart = INFINITY;
+        return departures;
+    }
+
+    /**
      * From the latest possible departure, boards each bus as early as possible. This leaves the
      * waiting for the last transfer, where it absorbs delays.
      */
@@ -1689,7 +1713,12 @@ final class Planner {
     }
 
     private Planner helper() {
-        Planner helper = new Planner(timetable, options, live, baseMidnight + 43200);
+        return helper(options.aim);
+    }
+
+    /** A planner like this one for another kind of route, which stops when this one is cancelled. */
+    Planner helper(int aim) {
+        Planner helper = new Planner(timetable, options.withAim(aim), live, baseMidnight + 43200);
         helper.parent = parent == null ? this : parent;
         helper.footLinks = footLinks;
         helper.usualDelays = usualDelays;
@@ -1730,7 +1759,7 @@ final class Planner {
                     }
                 }
             }
-            if (exhausted || found >= wanted || tries >= wanted * 2) {
+            if (exhausted || found >= wanted || tries >= wanted * 2 || time > lastStart) {
                 break;
             }
             backward = false;
@@ -1986,8 +2015,10 @@ final class Planner {
         int startTime = (int) (when - baseMidnight);
         setWeights(options.aim);
         List<Trip> trips = new ArrayList<>();
-        int time = startTime;
-        for (int tries = 0; trips.size() < wanted && tries < wanted * 2 && !isCancelled(); tries++) {
+        int time = Math.max(startTime, firstStart);
+        for (int tries = 0;
+                trips.size() < wanted && tries < wanted * 2 && time <= lastStart && !isCancelled();
+                tries++) {
             waitedSeconds = arriveBy ? 0 : time - startTime;
             Trip trip = arriveBy
                     ? arriveForAim(x1, y1, x2, y2, lat2, lon2, time)
@@ -2035,13 +2066,23 @@ final class Planner {
     }
 
     private double weight(Trip trip, boolean arriveBy) {
-        double weight = arriveBy ? -trip.departure() : trip.arrival();
+        return (arriveBy ? -trip.departure() : trip.arrival()) + costBesidesTime(trip);
+    }
+
+    /** What the walking, changes and risk of a trip count for with this planner's aim, in seconds. */
+    double costForAim(Trip trip) {
+        setWeights(options.aim);
+        return costBesidesTime(trip);
+    }
+
+    private double costBesidesTime(Trip trip) {
+        double cost = 0;
         for (Trip.Leg leg : trip.legs) {
             if (leg.walk) {
-                weight += (double) leg.seconds() * walkCost;
+                cost += (double) leg.seconds() * walkCost;
             }
         }
-        return weight + changeCost * Math.max(0, trip.rideCount() - 1) + riskShare * trip.riskCost;
+        return cost + changeCost * Math.max(0, trip.rideCount() - 1) + riskShare * trip.riskCost;
     }
 
     private Trip departForAim(int x1, int y1, int x2, int y2, double lat2, double lon2, int startTime) {

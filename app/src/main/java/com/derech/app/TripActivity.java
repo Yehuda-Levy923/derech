@@ -51,6 +51,9 @@ public class TripActivity extends BaseActivity {
         double[] ends;
     }
 
+    /** Set on the intent if no other way arrives sooner. */
+    static final String SOONEST = "soonest";
+
     static Intent intentFor(
             Context context, Timetable timetable, Trip trip, Prefs.Place from, Prefs.Place to, double[] ends) {
         OpenTrip opened = new OpenTrip();
@@ -348,7 +351,7 @@ public class TripActivity extends BaseActivity {
         }
         page.addView(header);
 
-        if (in > 300 && in < 7200 && ride.rideCount() > 0 && !ride.fewerRides) {
+        if (in > 300 && in < 7200 && getIntent().getBooleanExtra(SOONEST, false)) {
             header.addView(ui.small("Leaving sooner won't get you there earlier."));
         }
 
