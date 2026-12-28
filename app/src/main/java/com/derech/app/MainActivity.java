@@ -744,8 +744,7 @@ public class MainActivity extends Activity {
         message = null;
         savedScroll = 0;
         currentAim = -1;
-        aimChips = null;
-        savedChipScroll = -1;
+        showChosenChip();
         renderRoute();
     }
 
@@ -973,6 +972,7 @@ public class MainActivity extends Activity {
                 timeModeBefore = timeMode;
                 chosenTimeBefore = chosenTime;
                 timeMode = BEST_TIME;
+                showChosenChip();
             }
             findBestTimeIn(chosen);
         });
@@ -998,7 +998,14 @@ public class MainActivity extends Activity {
         trips = null;
         message = null;
         savedScroll = 0;
+        showChosenChip();
         renderRoute();
+    }
+
+    /** Scrolls the kinds to the chosen one when they are drawn again. */
+    private void showChosenChip() {
+        aimChips = null;
+        savedChipScroll = -1;
     }
 
     /** What the best time goes by. */
@@ -2058,16 +2065,13 @@ public class MainActivity extends Activity {
                 chosen = chip;
             }
             addChip(row, chip);
-            // Second, so that it's in view without scrolling.
-            if (row.getChildCount() == 1) {
-                View bestTimeChip = chip("Best time", timeMode == BEST_TIME ? "" : "pick times", timeMode == BEST_TIME);
-                bestTimeChip.setOnClickListener(view -> chooseRange());
-                if (timeMode == BEST_TIME) {
-                    chosen = bestTimeChip;
-                }
-                addChip(row, bestTimeChip);
-            }
         }
+        View bestTimeChip = chip("Best time", timeMode == BEST_TIME ? "" : "pick times", timeMode == BEST_TIME);
+        bestTimeChip.setOnClickListener(view -> chooseRange());
+        if (timeMode == BEST_TIME) {
+            chosen = bestTimeChip;
+        }
+        addChip(row, bestTimeChip);
         scroller.addView(row);
         list.addView(scroller, ui.fillWidth(0, 10, 0, 0));
         // Stay where the user scrolled to, or start with the chosen one in view.
