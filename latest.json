@@ -1,8 +1,8 @@
 {
-  "code": 17,
-  "name": "2.4",
-  "what": "Best time can go by several days: choose them and Derech finds the one time to leave that is best on all of them.",
+  "code": 18,
+  "name": "2.4.1",
+  "what": "Best time is now at the right end of its row, after Safest.",
   "size": 473118,
-  "sha256": "a7d719b6bc41e96fae039f63126dcd7b96863159b980bd70c90450c851eafc58",
-  "at": "604d6e354b01467ec3694e4ade92f8d4477b44ac"
+  "sha256": "4fba05c75366fae82470ebbcfc503d2bba1cb7504be3c20ecc6070145603fb06",
+  "at": "680e0df6aa20468713942a1cf5e732107f25365c"
 }
