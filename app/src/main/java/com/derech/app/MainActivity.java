@@ -55,6 +55,9 @@ public class MainActivity extends Activity {
     // When each was last searched for, or 0.
     private static final long[] aimFoundAt = new long[Planner.AIMS];
     private static List<Trip> fastestTrips;
+    // Whether the kinds of route are still being worked out, and when that last ended.
+    private static boolean comparing;
+    private static long comparedAt;
 
     private static List<Tremp.Offer> trempOffers;
     private static Trip trempOffersTrip;
@@ -322,7 +325,13 @@ public class MainActivity extends Activity {
             } else if (currentTab == 0 && to == null) {
                 renderStarredStrip();
             }
-            if (currentTab == 0 && timeMode == 0 && trips != null && !planning && AppData.now() - tripsFoundAt > 45) {
+            // Starting again earlier would keep a slow phone from ever finding the last kinds of route.
+            if (currentTab == 0
+                    && timeMode == 0
+                    && trips != null
+                    && !planning
+                    && !comparing
+                    && AppData.now() - Math.max(tripsFoundAt, comparedAt) > 45) {
                 plan();
             }
             if (currentTab == 2) {
@@ -755,7 +764,7 @@ public class MainActivity extends Activity {
         trips = null;
         message = null;
         searchGeneration++;
-        planning = waitingForLocation = false;
+        planning = comparing = waitingForLocation = false;
         if (planner != null) {
             planner.cancelled = true;
         }
@@ -1101,6 +1110,7 @@ public class MainActivity extends Activity {
             planner.cancelled = true;
         }
         planning = true;
+        comparing = true;
         if (trips == null) {
             message = "Working out the best way…";
             if (currentTab == 0) {
@@ -1200,6 +1210,7 @@ public class MainActivity extends Activity {
             int requestedMode,
             List<Trip> found,
             double[] newEnds) {
+        dropOutdated(generation, live, options.aim);
         List<Trip> fastest = options.aim == Planner.FAST
                 ? found
                 : findTrips(
@@ -1214,7 +1225,7 @@ public class MainActivity extends Activity {
                         newEnds,
                         6);
         for (int k = 0; k < Planner.AIMS && generation == searchGeneration; k++) {
-            if (k == Planner.CHEAP && k != options.aim && (options.fareProfile == Fares.HIDDEN || isCheapestRecent())) {
+            if (k == Planner.CHEAP && k != options.aim && options.fareProfile == Fares.HIDDEN) {
                 continue;
             }
             List<Trip> forAim = k == Planner.FAST
@@ -1242,6 +1253,12 @@ public class MainActivity extends Activity {
             aimOptions.assessRisks(best, goal[0], goal[1], requestedMode == 2 ? 0 : at, requestedMode == 2 ? at : 0);
             showAim(generation, k, best, fastest);
         }
+        AppData.onMainThread(() -> {
+            if (generation == searchGeneration) {
+                comparing = false;
+                comparedAt = AppData.now();
+            }
+        });
     }
 
     private void showAim(int generation, int aim, Trip best, List<Trip> fastest) {
@@ -1260,11 +1277,43 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** The search for the cheapest route takes the longest, so it isn't repeated with every refresh. */
-    private static boolean isCheapestRecent() {
-        Trip cheapest = tripByAim[Planner.CHEAP];
-        long now = AppData.now();
-        return cheapest != null && now - aimFoundAt[Planner.CHEAP] < 300 && cheapest.departure() > now;
+    /** Clears the routes that rely on live times which have changed, until they are found again. */
+    private void dropOutdated(int generation, Planner.LiveTrips live, int searchedAim) {
+        AppData.onMainThread(() -> {
+            if (generation != searchGeneration) {
+                return;
+            }
+            for (int aim = 0; aim < Planner.AIMS; aim++) {
+                if (aim != searchedAim && tripByAim[aim] != null && isOutdated(tripByAim[aim], live)) {
+                    tripByAim[aim] = null;
+                    aimFoundAt[aim] = 0;
+                    if (aim == Planner.FAST) {
+                        fastestTrips = null;
+                    }
+                }
+            }
+        });
+    }
+
+    private static boolean isOutdated(Trip trip, Planner.LiveTrips live) {
+        for (Trip.Leg leg : trip.rides()) {
+            if (Math.abs(delayOf(leg, live) - leg.delay) >= 60) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int delayOf(Trip.Leg leg, Planner.LiveTrips live) {
+        Planner.LiveTrip[] onLine = live == null ? null : live.forLine(leg.line);
+        if (onLine != null) {
+            for (Planner.LiveTrip liveTrip : onLine) {
+                if (liveTrip.trip == leg.trip && liveTrip.day == leg.day) {
+                    return liveTrip.delay;
+                }
+            }
+        }
+        return 0;
     }
 
     private void selectAim(int newAim) {
@@ -1286,7 +1335,7 @@ public class MainActivity extends Activity {
             plan();
         } else {
             searchGeneration++;
-            planning = false;
+            planning = comparing = false;
             loadTrempOffers();
         }
     }
