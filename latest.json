@@ -1,8 +1,8 @@
 {
-  "code": 16,
-  "name": "2.3",
-  "what": "Fixes the crash when you turn the time wheels in Best time. The results no longer jump while you swipe or scroll. If Derech crashes, it shows you why the next time it opens.",
-  "size": 460830,
-  "sha256": "5402b6ea47d3a2ee80cc67a3270eaa742e312bef883f3e72db6a18bb25a316e4",
-  "at": "9bcc34f1a94e0fbe90a858030954ef4266cdb4ac"
+  "code": 17,
+  "name": "2.4",
+  "what": "Best time can go by several days: choose them and Derech finds the one time to leave that is best on all of them.",
+  "size": 473118,
+  "sha256": "a7d719b6bc41e96fae039f63126dcd7b96863159b980bd70c90450c851eafc58",
+  "at": "604d6e354b01467ec3694e4ade92f8d4477b44ac"
 }
