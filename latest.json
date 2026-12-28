@@ -1,8 +1,8 @@
 {
-  "code": 12,
-  "name": "1.9.1",
-  "what": "Cheapest now keeps up when live times change. Before, it could show an outdated route.",
-  "size": 444446,
-  "sha256": "38ebfdd5b9fecf9ad980d529323d10f60c755025a880594ba2bc7610ae8c01c0",
-  "at": "338982737f15f90980012918722f0f07f714d1a2"
+  "code": 13,
+  "name": "2.0",
+  "what": "See the best time to leave: if waiting a little makes the trip shorter, the top result says so.",
+  "size": 448542,
+  "sha256": "64bebc494e684b5a0147ca0eb11fd21343305ac61e26b8e1257c9e27db54ff70",
+  "at": "f49fc12ccfa3c1a34e489fb1bb08e8884f69bcdf"
 }
