@@ -35,13 +35,14 @@ public class MainActivity extends Activity {
     // Static so that the search survives rotation and returning to the app.
     private static Prefs.Place from = Prefs.Place.currentLocation();
     private static Prefs.Place to;
-    private static int timeMode; // 0 now, 1 depart at, 2 arrive by, 3 best time that day
+    private static int timeMode; // 0 now, 1 depart at, 2 arrive by, 3 best time in a range
     private static final int BEST_TIME = 3;
     private static long chosenTime;
-    // The day to find the best time in, and whether the user chose it.
-    private static int bestDay;
-    private static boolean isDayChosen;
+    private static TimeRange range;
     private static long usualSeconds;
+    // The time to go back to from the best time.
+    private static int timeModeBefore;
+    private static long chosenTimeBefore;
     private static int currentTab;
     private static List<Trip> trips;
     private static double[] ends;
@@ -102,6 +103,7 @@ public class MainActivity extends Activity {
     private Timetable starredTimetable;
 
     BottomSheet.TimeSheet timeSheet;
+    BottomSheet.RangeSheet rangeSheet;
     private boolean loadingLastWayHome;
 
     private boolean locationAsked;
@@ -332,7 +334,7 @@ public class MainActivity extends Activity {
                 renderStarredStrip();
             }
             if (currentTab == 0 && timeMode == BEST_TIME) {
-                checkBestDay();
+                checkBestTime();
             }
             // Starting again earlier would keep a slow phone from ever finding the last kinds of route.
             if (currentTab == 0
@@ -786,16 +788,9 @@ public class MainActivity extends Activity {
     private void addTimeRow(LinearLayout list) {
         list.addView(
                 ui.segmented(
-                        new String[] {"Leave now", "Leave at", "Arrive by", "Best time"},
-                        timeMode,
-                        choice -> setTimeMode(choice)),
+                        new String[] {"Leave now", "Leave at", "Arrive by"}, timeMode, choice -> setTimeMode(choice)),
                 ui.fillWidth(16, 4, 16, 0));
-        if (timeMode == BEST_TIME) {
-            list.addView(
-                    ui.secondaryButton(
-                            Names.formatDate(bestDay, IsraelTime.dayOf(AppData.now())) + "  ▾", view -> chooseDay()),
-                    ui.fillWidth(16, 2, 16, 0));
-        } else if (timeMode != 0) {
+        if (timeMode == 1 || timeMode == 2) {
             list.addView(
                     ui.secondaryButton(
                             IsraelTime.formatDayAndTime(chosenTime, AppData.now()) + "  ▾",
@@ -899,13 +894,6 @@ public class MainActivity extends Activity {
             }
             return;
         }
-        if (newMode == BEST_TIME) {
-            if (timeMode != BEST_TIME) {
-                timeMode = BEST_TIME;
-                findBestDay(IsraelTime.dayOf(AppData.now()), false);
-            }
-            return;
-        }
         long at = timeMode == 1 || timeMode == 2
                 ? chosenTime
                 : (AppData.now() + (newMode == 1 ? 1800 : 7200)) / 900 * 900;
@@ -919,33 +907,73 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void findBestDay(int day, boolean isChosen) {
-        bestDay = day;
-        isDayChosen = isChosen;
-        chosenTime = Math.max(AppData.now(), BestDay.startOf(day));
+    /** Asks for the times to leave between, starting with the last ones or the next four hours. */
+    private void chooseRange() {
+        long at = Math.max(AppData.now(), searchTime());
+        int second = IsraelTime.secondOfDay(at);
+        TimeRange last = Prefs.lastRange(this);
+        int day = IsraelTime.dayOf(at);
+        TimeRange wanted = timeMode == BEST_TIME && !range.isAnyTime()
+                ? range
+                : last != null ? last.onDay(day) : new TimeRange(day, second, second + 4 * 3600);
+        rangeSheet = BottomSheet.pickRange(this, wanted, timetable.lastDay(), chosen -> {
+            if (!chosen.isAnyTime()) {
+                Prefs.lastRange(this, chosen);
+            }
+            if (timeMode != BEST_TIME) {
+                timeModeBefore = timeMode;
+                chosenTimeBefore = chosenTime;
+                timeMode = BEST_TIME;
+            }
+            findBestTimeIn(chosen);
+        });
+    }
+
+    private void findBestTimeIn(TimeRange newRange) {
+        range = newRange;
+        chosenTime = Math.max(AppData.now(), newRange.start());
         trips = null;
         message = null;
         savedScroll = 0;
         renderRoute();
     }
 
-    private void chooseDay() {
-        int today = IsraelTime.dayOf(AppData.now());
-        String[] names = new String[Math.max(1, timetable.lastDay() - today + 1)];
-        for (int i = 0; i < names.length; i++) {
-            names[i] = Names.formatDate(today + i, today);
+    /** Goes back to one kind of route, at the time that was set before. */
+    private void leaveBestTime(int aim) {
+        timeMode = timeModeBefore;
+        chosenTime = chosenTimeBefore;
+        currentAim = aim;
+        trips = null;
+        message = null;
+        savedScroll = 0;
+        renderRoute();
+    }
+
+    /** What the best time goes by. */
+    private void chooseKind() {
+        List<Integer> aims = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (int aim : RouteAims.ORDER) {
+            if (aim != Planner.CHEAP || showsPrices()) {
+                aims.add(aim);
+                names.add(RouteAims.NAME[aim]);
+            }
         }
-        BottomSheet.choose(this, "Best time on", names, bestDay - today, choice -> findBestDay(today + choice, true));
+        BottomSheet.choose(this, "Kind of route", names.toArray(new String[0]), aims.indexOf(usualAim()), choice -> {
+            currentAim = aims.get(choice);
+            findBestTimeIn(range);
+        });
     }
 
     /** Searches again once the best time has passed or live times have changed. */
-    private void checkBestDay() {
+    private void checkBestTime() {
         long now = AppData.now();
         if (planning || trips == null || trips.isEmpty()) {
             return;
         }
         if (trips.get(0).departure() < now) {
-            findBestDay(Math.max(bestDay, IsraelTime.dayOf(now)), isDayChosen);
+            int today = IsraelTime.dayOf(now);
+            findBestTimeIn(range.isAnyTime() && range.day < today ? TimeRange.anyTime(today) : range);
             return;
         }
         if (now - tripsFoundAt < 45 || !isAnySoon(trips, now)) {
@@ -1198,7 +1226,7 @@ public class MainActivity extends Activity {
         planning = true;
         comparing = requestedMode != BEST_TIME;
         if (trips == null) {
-            message = requestedMode == BEST_TIME ? "Checking the whole day…" : "Working out the best way…";
+            message = requestedMode == BEST_TIME ? "Comparing every departure…" : "Working out the best way…";
             if (currentTab == 0) {
                 renderRoute();
             }
@@ -1207,7 +1235,8 @@ public class MainActivity extends Activity {
         Planner.Options options = Prefs.options(this).withAim(usualAim());
         double[] newEnds = {origin[0], origin[1], goal[0], goal[1]};
         if (requestedMode == BEST_TIME) {
-            AppData.BACKGROUND.execute(() -> planDay(generation, planTimetable, options, newEnds));
+            TimeRange wantedRange = range;
+            AppData.BACKGROUND.execute(() -> planRange(generation, planTimetable, options, wantedRange, newEnds));
             return;
         }
         boolean near = Math.abs(at - now) < 2 * 3600;
@@ -1288,29 +1317,32 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Finds the best time in the chosen day, or in the first day that has one if the user chose none. */
-    private void planDay(int generation, Timetable planTimetable, Planner.Options options, double[] newEnds) {
+    /** Finds the best time in the range. If any time today will do and nothing is left, tries the next days. */
+    private void planRange(
+            int generation, Timetable planTimetable, Planner.Options options, TimeRange wanted, double[] newEnds) {
         long now = AppData.now();
-        LiveFeed live = bestDay == IsraelTime.dayOf(now) ? AppData.refreshLiveFeed() : null;
-        int lastDay = isDayChosen ? bestDay : Math.min(bestDay + 6, planTimetable.lastDay());
-        BestDay found = null;
+        int today = IsraelTime.dayOf(now);
+        LiveFeed live = wanted.start() - now < 7200 ? AppData.refreshLiveFeed() : null;
+        int lastDay =
+                wanted.isAnyTime() && wanted.day == today ? Math.min(today + 6, planTimetable.lastDay()) : wanted.day;
+        BestDeparture found = null;
         int walkingSeconds = Planner.INFINITY;
         // Walking is possible any day, so then there is no need to look further.
-        for (int day = bestDay;
+        for (int day = wanted.day;
                 day <= lastDay && found == null && walkingSeconds == Planner.INFINITY && generation == searchGeneration;
                 day++) {
             Planner dayPlanner =
                     Planner.withUsualDelays(planTimetable, options, live, IsraelTime.midnight(day) + 12 * 3600);
             planner = dayPlanner;
-            found = BestDay.find(planTimetable, dayPlanner, options, newEnds, day, now);
+            found = BestDeparture.find(planTimetable, dayPlanner, options, newEnds, wanted.onDay(day), now);
             walkingSeconds = dayPlanner.walkingSeconds(newEnds[0], newEnds[1], newEnds[2], newEnds[3]);
         }
-        BestDay best = found;
+        BestDeparture best = found;
         boolean isWalkingAsQuick = walkingSeconds < Planner.INFINITY
                 && (best == null || walkingSeconds <= best.trips.get(0).seconds());
         AppData.onMainThread(() -> {
             if (generation == searchGeneration && best != null) {
-                bestDay = best.day;
+                range = best.range;
                 usualSeconds = options.aim == Planner.FAST ? best.usualSeconds : 0;
             }
         });
@@ -1606,8 +1638,12 @@ public class MainActivity extends Activity {
         if (IsraelTime.dayOf(searchTime()) > timetable.lastDay()) {
             return "The timetable on your phone ends on " + Names.formatDate(timetable.lastDay(), -9) + ".";
         }
-        if (timeMode == BEST_TIME && isDayChosen) {
-            return "No way there that day.";
+        if (timeMode == BEST_TIME && (!range.isAnyTime() || range.day != IsraelTime.dayOf(AppData.now()))) {
+            return range.end() < AppData.now()
+                    ? "Those times have passed."
+                    : range.isAnyTime()
+                            ? "No way there that day."
+                            : "No way there from " + range.hours(AppData.now()) + ".";
         }
         return "No way found by the end of the next day. Try a longer walk in Settings.";
     }
@@ -1696,7 +1732,7 @@ public class MainActivity extends Activity {
                 }
             }
             if (best && timeMode == BEST_TIME && trips.size() > 1) {
-                list.addView(ui.sectionHeader("At other times of day"));
+                list.addView(ui.sectionHeader("At other times"));
             }
             if (!best) {
                 list.addView(ui.divider(), ui.fillWidth(16, 0, 16, 0));
@@ -1884,12 +1920,19 @@ public class MainActivity extends Activity {
                 continue;
             }
             View chip = aimChip(aim);
-            if (aim == usualAim()) {
+            if (aim == usualAim() && timeMode != BEST_TIME) {
                 chosen = chip;
             }
-            LinearLayout.LayoutParams margins = new LinearLayout.LayoutParams(-2, -1);
-            margins.leftMargin = row.getChildCount() == 0 ? 0 : ui.dp(2);
-            row.addView(chip, margins);
+            addChip(row, chip);
+            // Second, so that it's in view without scrolling.
+            if (row.getChildCount() == 1) {
+                View bestTimeChip = chip("Best time", timeMode == BEST_TIME ? "" : "pick times", timeMode == BEST_TIME);
+                bestTimeChip.setOnClickListener(view -> chooseRange());
+                if (timeMode == BEST_TIME) {
+                    chosen = bestTimeChip;
+                }
+                addChip(row, bestTimeChip);
+            }
         }
         scroller.addView(row);
         list.addView(scroller, ui.fillWidth(0, 10, 0, 0));
@@ -1899,7 +1942,9 @@ public class MainActivity extends Activity {
         View first = chosen;
         scroller.post(() -> scroller.scrollTo(
                 position >= 0 ? position : first == null ? 0 : Math.max(0, first.getLeft() - ui.dp(60)), 0));
-        if (usualAim() != Prefs.aim(this)) {
+        if (timeMode == BEST_TIME) {
+            addRangeRow(list);
+        } else if (usualAim() != Prefs.aim(this)) {
             int aim = usualAim();
             list.addView(
                     ui.secondaryButton("Always start with " + RouteAims.NAME[aim].toLowerCase(Locale.US), view -> {
@@ -1911,15 +1956,31 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void addChip(LinearLayout row, View chip) {
+        LinearLayout.LayoutParams margins = new LinearLayout.LayoutParams(-2, -1);
+        margins.leftMargin = row.getChildCount() == 0 ? 0 : ui.dp(2);
+        row.addView(chip, margins);
+    }
+
+    /** The range of the best time and the kind of route it goes by. A tap changes either. */
+    private void addRangeRow(LinearLayout list) {
+        long now = AppData.now();
+        String day = Names.formatDate(range.day, IsraelTime.dayOf(now));
+        LinearLayout row = ui.row();
+        TextView rangeButton = ui.secondaryButton(day + ", " + range.hours(now) + "  ▾", view -> chooseRange());
+        TextView kindButton = ui.secondaryButton(RouteAims.NAME[usualAim()] + "  ▾", view -> chooseKind());
+        ui.pad(rangeButton, 6, 6, 6, 6);
+        ui.pad(kindButton, 6, 6, 6, 6);
+        row.addView(rangeButton, new LinearLayout.LayoutParams(0, -1, 1.7f));
+        LinearLayout.LayoutParams margins = new LinearLayout.LayoutParams(0, -1, 1);
+        margins.leftMargin = ui.dp(2);
+        row.addView(kindButton, margins);
+        list.addView(row, ui.fillWidth(16, 2, 16, 0));
+    }
+
     private View aimChip(int aim) {
-        boolean isChosen = aim == usualAim();
-        LinearLayout chip = ui.column();
-        chip.setGravity(Gravity.CENTER);
-        chip.setMinimumHeight(ui.dp(52));
-        ui.pad(chip, 12, 6, 12, 6);
-        chip.addView(ui.text(RouteAims.NAME[aim], 15, isChosen ? ui.ON_ACCENT : ui.INK, Ui.MEDIUM));
         Trip trip = tripByAim[aim];
-        // One day's best time takes too long to find for every kind.
+        // A best time takes too long to find for every kind.
         String result = timeMode == BEST_TIME ? "" : "…";
         if (trip != null && timetable != null) {
             String price = aim == Planner.CHEAP ? Fares.label(this, timetable, trip) : "";
@@ -1930,16 +1991,30 @@ public class MainActivity extends Activity {
         } else if (aimFoundAt[aim] > 0) {
             result = "none";
         }
-        if (!result.isEmpty()) {
-            chip.addView(ui.text(result, 14, isChosen ? ui.ON_ACCENT : ui.MUTED, Ui.REGULAR));
-        }
-        chip.setSelected(isChosen);
+        boolean isChosen = aim == usualAim() && timeMode != BEST_TIME;
+        View chip = chip(RouteAims.NAME[aim], result, isChosen);
         chip.setContentDescription(RouteAims.NAME[aim] + (trip == null ? "" : ", " + result));
-        return ui.tappable(chip, isChosen ? ui.ACCENT : ui.SURFACE, view -> {
-            if (!isChosen) {
+        chip.setOnClickListener(view -> {
+            if (timeMode == BEST_TIME) {
+                leaveBestTime(aim);
+            } else if (!isChosen) {
                 selectAim(aim);
             }
         });
+        return chip;
+    }
+
+    private View chip(String name, String detail, boolean isChosen) {
+        LinearLayout chip = ui.column();
+        chip.setGravity(Gravity.CENTER);
+        chip.setMinimumHeight(ui.dp(52));
+        ui.pad(chip, 12, 6, 12, 6);
+        chip.addView(ui.text(name, 15, isChosen ? ui.ON_ACCENT : ui.INK, Ui.MEDIUM));
+        if (!detail.isEmpty()) {
+            chip.addView(ui.text(detail, 14, isChosen ? ui.ON_ACCENT : ui.MUTED, Ui.REGULAR));
+        }
+        chip.setSelected(isChosen);
+        return ui.tappable(chip, isChosen ? ui.ACCENT : ui.SURFACE, view -> {});
     }
 
     private View resultRow(Trip trip, long now) {

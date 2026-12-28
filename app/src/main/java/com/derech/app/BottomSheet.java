@@ -12,6 +12,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.Locale;
 
 /** A dialog that slides up from the bottom of the screen. */
 final class BottomSheet extends Dialog {
@@ -174,13 +175,7 @@ final class BottomSheet extends Dialog {
         row.addView(controls.day, new LinearLayout.LayoutParams(0, -2, 1.7f));
         row.addView(controls.hour, new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(controls.minute, new LinearLayout.LayoutParams(0, -2, 1));
-        // The selected row sits on a band that spans all three wheels.
-        FrameLayout wheels = new FrameLayout(activity);
-        View band = new View(activity);
-        band.setBackgroundColor(ui.SURFACE);
-        wheels.addView(band, new FrameLayout.LayoutParams(-1, ui.dp(46), Gravity.CENTER));
-        wheels.addView(row);
-        sheet.list.addView(wheels, ui.fillWidth(16, 0, 16, 0));
+        sheet.list.addView(withBand(ui, row), ui.fillWidth(16, 0, 16, 0));
         controls.relativeText = ui.text("", 15, ui.MUTED, Ui.REGULAR);
         controls.relativeText.setGravity(Gravity.CENTER);
         sheet.list.addView(controls.relativeText, ui.fillWidth(16, 4, 16, 0));
@@ -197,5 +192,81 @@ final class BottomSheet extends Dialog {
         controls.showWheels();
         sheet.show();
         return controls;
+    }
+
+    interface RangeListener {
+        void onRangeSet(TimeRange range);
+    }
+
+    /** Picks a day and the times to leave between, or any time that day. */
+    static final class RangeSheet {
+        BottomSheet sheet;
+        RangeChoice choice;
+        private WheelPicker day;
+        private WheelPicker from;
+        private WheelPicker to;
+        private TextView anyTimeButton;
+
+        void showWheels() {
+            day.setRows(choice.dayNames(), choice.day);
+            from.setRows(choice.startNames(), choice.from);
+            to.setRows(choice.endNames(), choice.to);
+            String dayName = choice.dayNames()[choice.day];
+            anyTimeButton.setText("Any time " + (choice.day < 2 ? dayName.toLowerCase(Locale.US) : dayName));
+        }
+    }
+
+    static RangeSheet pickRange(Activity activity, TimeRange wanted, int lastDay, RangeListener on) {
+        RangeSheet controls = new RangeSheet();
+        BottomSheet sheet = new BottomSheet(activity, "Best time to leave");
+        Ui ui = sheet.ui;
+        controls.sheet = sheet;
+        controls.choice = new RangeChoice(AppData.now(), lastDay, wanted);
+        controls.day = new WheelPicker(ui, "Day", 1, index -> {
+            controls.choice.selectDay(index);
+            controls.showWheels();
+        });
+        controls.from = new WheelPicker(ui, "From", 2, index -> {
+            controls.choice.selectFrom(index);
+            controls.showWheels();
+        });
+        controls.to = new WheelPicker(ui, "To", 2, index -> controls.choice.to = index);
+        LinearLayout labels = ui.row();
+        LinearLayout row = ui.row();
+        String[] names = {"", "from", "to"};
+        WheelPicker[] wheels = {controls.day, controls.from, controls.to};
+        for (int i = 0; i < wheels.length; i++) {
+            float weight = i == 0 ? 1.4f : 1;
+            TextView label = ui.small(names[i]);
+            label.setGravity(Gravity.CENTER);
+            labels.addView(label, new LinearLayout.LayoutParams(0, -2, weight));
+            row.addView(wheels[i], new LinearLayout.LayoutParams(0, -2, weight));
+        }
+        sheet.list.addView(labels, ui.fillWidth(16, 0, 16, 0));
+        sheet.list.addView(withBand(ui, row), ui.fillWidth(16, 0, 16, 12));
+        sheet.list.addView(
+                ui.primaryButton("Find the best time", view -> {
+                    sheet.dismiss();
+                    on.onRangeSet(controls.choice.selected());
+                }),
+                ui.fillWidth(16, 0, 16, 2));
+        controls.anyTimeButton = ui.secondaryButton("", view -> {
+            sheet.dismiss();
+            on.onRangeSet(TimeRange.anyTime(controls.choice.days[controls.choice.day]));
+        });
+        sheet.list.addView(controls.anyTimeButton, ui.fillWidth(16, 0, 16, 4));
+        controls.showWheels();
+        sheet.show();
+        return controls;
+    }
+
+    /** The selected row sits on a band that spans all the wheels. */
+    private static View withBand(Ui ui, LinearLayout row) {
+        FrameLayout wheels = new FrameLayout(ui.context);
+        View band = new View(ui.context);
+        band.setBackgroundColor(ui.SURFACE);
+        wheels.addView(band, new FrameLayout.LayoutParams(-1, ui.dp(46), Gravity.CENTER));
+        wheels.addView(row);
+        return wheels;
     }
 }

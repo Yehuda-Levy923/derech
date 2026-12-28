@@ -216,6 +216,20 @@ final class Prefs {
         return preferences(context).getLong("rideend", 0);
     }
 
+    /** The hours last chosen for the best time to leave, or null. The day isn't kept. */
+    static TimeRange lastRange(Context context) {
+        int to = preferences(context).getInt("rangeTo", 0);
+        return to == 0 ? null : new TimeRange(0, preferences(context).getInt("rangeFrom", 0), to);
+    }
+
+    static void lastRange(Context context, TimeRange range) {
+        preferences(context)
+                .edit()
+                .putInt("rangeFrom", range.from / RangeChoice.STEP * RangeChoice.STEP)
+                .putInt("rangeTo", range.to)
+                .apply();
+    }
+
     static int alertMinutes(Context context) {
         return preferences(context).getInt("early", 120);
     }
