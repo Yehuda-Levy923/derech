@@ -1,8 +1,8 @@
 {
-  "code": 13,
-  "name": "2.0",
-  "what": "See the best time to leave: if waiting a little makes the trip shorter, the top result says so.",
-  "size": 448542,
-  "sha256": "64bebc494e684b5a0147ca0eb11fd21343305ac61e26b8e1257c9e27db54ff70",
-  "at": "f49fc12ccfa3c1a34e489fb1bb08e8884f69bcdf"
+  "code": 14,
+  "name": "2.1",
+  "what": "New: Best time finds the best time that day to leave the house. You only choose the place.",
+  "size": 452638,
+  "sha256": "5a3a793acc56c89e88858db6189f3c021a7681b5b76234ddb6c99b12a61d1fed",
+  "at": "005b5d580aa2757b9674bd9ac59ac4a4272cc164"
 }
