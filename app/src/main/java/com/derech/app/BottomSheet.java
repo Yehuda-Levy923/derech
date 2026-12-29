@@ -101,6 +101,16 @@ final class BottomSheet extends Dialog {
         return sheet;
     }
 
+    /** Like {@link #ask}, for a longer text that the user cuts down. */
+    static void askToShorten(Activity activity, String title, String value, String button, TextListener on) {
+        BottomSheet sheet = ask(activity, title, value, button, on);
+        EditText input = (EditText) sheet.list.getChildAt(0);
+        input.setSingleLine(false);
+        input.setMaxLines(6);
+        input.setSelectAllOnFocus(false);
+        input.setSelection(input.length());
+    }
+
     interface TimeListener {
         void onTimeSet(long at);
     }

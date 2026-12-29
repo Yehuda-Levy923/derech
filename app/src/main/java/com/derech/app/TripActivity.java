@@ -504,9 +504,7 @@ public class TripActivity extends BaseActivity {
                 startActivity(new Intent(Intent.ACTION_VIEW, directions));
             } catch (RuntimeException e) {
                 try {
-                    startActivity(new Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse(String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f", lat, lon, lat, lon))));
+                    Places.openInMaps(this, lat, lon);
                 } catch (RuntimeException e2) {
                     Ui.toast(this, "No maps app found");
                 }

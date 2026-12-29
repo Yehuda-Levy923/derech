@@ -42,6 +42,8 @@ public class GuideService extends Service {
     static volatile boolean resuming;
     // How long after its arrival time a ride is dropped.
     static final long OVERDUE_SECONDS = 5400;
+    private static final int PAY_FROM_SECONDS = 200;
+    private static final int PAY_UNTIL_SECONDS = 600;
 
     private boolean hasLocation;
     private long alarmSetAt;
@@ -73,6 +75,7 @@ public class GuideService extends Service {
     private long estimatedDelayAt;
 
     private Notification currentNotification;
+    private boolean isPayTime;
 
     /** A ride as it actually happened. */
     static final class PastRide {
@@ -1072,6 +1075,7 @@ public class GuideService extends Service {
             return;
         }
         saveProgress(now);
+        isPayTime = isPayTime(guide, now);
         alert(
                 "trip",
                 1,
@@ -1108,7 +1112,7 @@ public class GuideService extends Service {
             }
             return;
         }
-        if (in < 200 && in > -30 && alertsGiven.add("on" + currentLeg)) {
+        if (in < PAY_FROM_SECONDS && in > -30 && alertsGiven.add("on" + currentLeg)) {
             alert(
                     "alert",
                     notificationBase + 10 + currentLeg,
@@ -1117,7 +1121,8 @@ public class GuideService extends Service {
                             + Names.stopWithCode(timetable, leg.fromStop)
                             + (times.live
                                     ? " (live, scheduled " + IsraelTime.formatTime(times.from - times.delay) + ")"
-                                    : " (timetable only)"));
+                                    : " (timetable only)"),
+                    true);
         }
         MissChance.Doubt doubt = MissChance.doubtAbout(timetable, live, leg.line, leg.trip, leg.day, times.live, now);
         if (doubt != null && doubt.isStrong() && now > times.from + 180 && alertsGiven.add("silent" + currentLeg)) {
@@ -1174,8 +1179,20 @@ public class GuideService extends Service {
         stopSelf();
     }
 
+    /** Riders pay as they get on, so this lasts from when the bus is close until shortly after it leaves. */
+    private static boolean isPayTime(RideGuide guide, long now) {
+        return guide.bus != null
+                && guide.kind != RideGuide.IN_CAR
+                && guide.nextAt - now < PAY_FROM_SECONDS
+                && now - guide.nextAt < PAY_UNTIL_SECONDS;
+    }
+
     private void alert(String channel, int id, String title, String text) {
-        Notification notification = buildNotification(channel, title, text);
+        alert(channel, id, title, text, id == 1 && isPayTime);
+    }
+
+    private void alert(String channel, int id, String title, String text, boolean canPay) {
+        Notification notification = buildNotification(channel, title, text, canPay);
         if (id == 1) {
             currentNotification = notification;
         } else {
@@ -1185,6 +1202,10 @@ public class GuideService extends Service {
     }
 
     private Notification buildNotification(String channel, String title, String text) {
+        return buildNotification(channel, title, text, false);
+    }
+
+    private Notification buildNotification(String channel, String title, String text, boolean canPay) {
         Trip trip = ride;
         double[] goal = ends;
         PendingIntent open = trip == null || timetable == null || goal == null
@@ -1203,6 +1224,10 @@ public class GuideService extends Service {
                 .setContentText(text)
                 .setContentIntent(open)
                 .setStyle(new Notification.BigTextStyle().bigText(text));
+        Notification.Action pay = canPay ? Notifications.payAction(this) : null;
+        if (pay != null) {
+            builder.addAction(pay);
+        }
         if (channel.equals("trip")) {
             builder.setOngoing(true)
                     .setOnlyAlertOnce(true)

@@ -30,6 +30,9 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     /** Set by other screens to plan a route from or to a place. */
     static Prefs.Place pendingPlace;
+    // Text shared from another app, until the timetable is ready.
+    static String pendingShare;
+    static boolean pendingShareIsSelection;
 
     static boolean pendingIsOrigin;
 
@@ -216,6 +219,7 @@ public class MainActivity extends Activity {
                 && to == null
                 && currentTab == 0
                 && placeFinder != null
+                && pendingShare == null
                 && GuideService.trip == null
                 && !getIntent().hasExtra("map")) {
             getWindow()
@@ -266,6 +270,38 @@ public class MainActivity extends Activity {
             trips = null;
             currentTab = 0;
         }
+        if (pendingShare != null) {
+            repeatSearch(Prefs.Place.currentLocation(), null);
+        }
+    }
+
+    /** Opens what was shared, once there is a timetable to plan with. */
+    private void openPendingShare() {
+        if (pendingShare == null || timetable == null || !started) {
+            return;
+        }
+        String message = pendingShare;
+        pendingShare = null;
+        openMessage(message, pendingShareIsSelection);
+    }
+
+    private void openMessage(String message, boolean isSelection) {
+        SharedPlace.open(this, AppData.lines, message, isSelection, new SharedPlace.Listener() {
+            @Override
+            public void onPlace(Prefs.Place place) {
+                Prefs.addRecent(MainActivity.this, place);
+                currentTab = 0;
+                planTo(place);
+            }
+
+            @Override
+            public void onAddress(String address) {
+                to = null;
+                currentTab = 0;
+                render();
+                placeFinder.search(address);
+            }
+        });
     }
 
     @Override
@@ -413,6 +449,7 @@ public class MainActivity extends Activity {
         }
         if (currentTab == 0) {
             renderRoute();
+            openPendingShare();
         } else if (currentTab == 1) {
             if (browseInput == null) {
                 renderBrowse();
@@ -557,6 +594,7 @@ public class MainActivity extends Activity {
             public void onChooseOnMap() {}
         });
         placeFinder.matchesBuses = true;
+        placeFinder.messageListener = message -> openMessage(message, false);
         placeFinder.input.setTextSize(24);
         placeFinder.input.setTypeface(Ui.MEDIUM);
         placeFinder.input.setMinHeight(ui.dp(60));

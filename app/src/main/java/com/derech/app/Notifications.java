@@ -9,6 +9,8 @@ import android.content.Intent;
 
 /** Notifications other than those of a ride in progress. */
 final class Notifications {
+    private static final String MOOVIT = "com.tranzmate";
+
     private static void createChannels(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         long[] pattern = {0, 400, 200, 400, 200, 600};
@@ -31,6 +33,17 @@ final class Notifications {
     static PendingIntent activityIntent(Context context, int id, Intent intent) {
         return PendingIntent.getActivity(
                 context, id, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /**
+     * A button that opens Moovit, or null if it isn't installed. Moovit documents no link to its payment
+     * screen, so this opens the app where it was left.
+     */
+    static Notification.Action payAction(Context context) {
+        Intent moovit = context.getPackageManager().getLaunchIntentForPackage(MOOVIT);
+        return moovit == null
+                ? null
+                : new Notification.Action.Builder(null, "Pay in Moovit", activityIntent(context, 51, moovit)).build();
     }
 
     static Notification build(

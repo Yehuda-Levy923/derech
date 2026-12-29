@@ -1,7 +1,5 @@
 package com.derech.app;
 
-import android.location.Address;
-import android.location.Geocoder;
 import android.location.Location;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -9,9 +7,6 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.LinearLayout;
-import java.io.IOException;
-import java.util.List;
-import java.util.Locale;
 
 /** Picks a saved place, stop, address or point on the map. */
 public class PlaceActivity extends BaseActivity {
@@ -35,6 +30,17 @@ public class PlaceActivity extends BaseActivity {
             @Override
             public void onChooseOnMap() {
                 chooseOnMap();
+            }
+        });
+        finder.messageListener = message -> SharedPlace.open(this, lines, message, false, new SharedPlace.Listener() {
+            @Override
+            public void onPlace(Prefs.Place place) {
+                finishWith(place);
+            }
+
+            @Override
+            public void onAddress(String address) {
+                finder.search(address);
             }
         });
         screen.bar.addView(finder.input, Ui.fillWeight());
@@ -88,33 +94,7 @@ public class PlaceActivity extends BaseActivity {
         double lon = map.lon;
         String[] name = {null};
         runInBackground(
-                () -> {
-                    try {
-                        List<Address> addresses = Geocoder.isPresent()
-                                ? new Geocoder(this, Names.hebrew ? new Locale("iw", "IL") : Locale.ENGLISH)
-                                        .getFromLocation(lat, lon, 1)
-                                : null;
-                        if (addresses != null
-                                && !addresses.isEmpty()
-                                && addresses.get(0).getMaxAddressLineIndex() >= 0) {
-                            name[0] = addresses.get(0).getAddressLine(0);
-                            int suffix = name[0].lastIndexOf(", Israel");
-                            if (suffix > 0) {
-                                name[0] = name[0].substring(0, suffix);
-                            }
-                        }
-                    } catch (IOException e) {
-                        name[0] = null;
-                    } catch (RuntimeException e) {
-                        name[0] = null;
-                    }
-                    if (name[0] == null) {
-                        int[] closest = lines.closestStops(lat, lon, 1);
-                        name[0] = closest.length > 0 && closest[1] < 1000
-                                ? "Near " + Names.stopWithCode(timetable, closest[0])
-                                : "Point on the map";
-                    }
-                },
+                () -> name[0] = Places.nameOf(this, lines, lat, lon),
                 () -> finishWith(new Prefs.Place(name[0], "", lat, lon)));
     }
 

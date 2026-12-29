@@ -1,8 +1,6 @@
 package com.derech.app;
 
 import android.app.Activity;
-import android.location.Address;
-import android.location.Geocoder;
 import android.location.Location;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -12,10 +10,8 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /** A place search box with results, shared by several screens. */
 final class PlaceFinder {
@@ -29,6 +25,9 @@ final class PlaceFinder {
     // Whether "18 3296" should offer that bus as well as places.
     boolean matchesBuses;
     private List<LineAtStop> busMatches = new ArrayList<>();
+    // Called with a message pasted into the box, which isn't looked up as it is.
+    BottomSheet.TextListener messageListener;
+    private int inserted;
     // Shown above the places while nothing is typed.
     View header;
     private int generation;
@@ -59,10 +58,18 @@ final class PlaceFinder {
             public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
 
             @Override
-            public void onTextChanged(CharSequence text, int start, int before, int count) {}
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+                inserted = count - before;
+            }
 
             @Override
             public void afterTextChanged(Editable text) {
+                String whole = text.toString();
+                if (messageListener != null && SharedPlace.isMessage(whole, inserted)) {
+                    input.setText("");
+                    messageListener.onText(whole);
+                    return;
+                }
                 textChanged();
             }
         });
@@ -70,6 +77,16 @@ final class PlaceFinder {
             lookUpAddress(text());
             return true;
         });
+    }
+
+    /** Searches for an address the user has settled on. */
+    void search(String address) {
+        BottomSheet.TextListener listener = messageListener;
+        messageListener = null;
+        input.setText(address);
+        input.setSelection(input.length());
+        messageListener = listener;
+        lookUpAddress(text());
     }
 
     String text() {
@@ -164,51 +181,18 @@ final class PlaceFinder {
                 });
     }
 
-    /** Uses the device's geocoder. */
     private void lookUpAddress(String query) {
-        if (query.length() < 2 || query.equals(addressesQuery) || !Geocoder.isPresent()) {
+        if (query.length() < 2 || query.equals(addressesQuery)) {
             return;
         }
         addressesQuery = query;
         List<Prefs.Place> results = new ArrayList<>();
-        runInBackground(() -> results.addAll(geocode(activity, query)), () -> {
+        runInBackground(() -> results.addAll(Places.find(activity, query)), () -> {
             if (query.equals(addressesQuery)) {
                 addresses = results;
                 render();
             }
         });
-    }
-
-    @SuppressWarnings("deprecation")
-    private static List<Prefs.Place> geocode(Activity context, String query) {
-        List<Prefs.Place> results = new ArrayList<>();
-        try {
-            List<Address> addresses = new Geocoder(context, Names.hebrew ? new Locale("iw", "IL") : Locale.ENGLISH)
-                    .getFromLocationName(query, 6, 29.4, 34.2, 33.4, 35.9);
-            if (addresses != null) {
-                for (Address address : addresses) {
-                    if (!address.hasLatitude()) {
-                        continue;
-                    }
-                    String line = address.getMaxAddressLineIndex() >= 0 ? address.getAddressLine(0) : "";
-                    String name = address.getFeatureName();
-                    if (name == null || name.length() < 3 || name.matches("[\\d+ ,]+")) {
-                        int comma = line.indexOf(',');
-                        name = comma > 0 ? line.substring(0, comma) : line;
-                    }
-                    if (name.length() == 0) {
-                        continue;
-                    }
-                    results.add(new Prefs.Place(
-                            name, line.replace(", Israel", ""), address.getLatitude(), address.getLongitude()));
-                }
-            }
-        } catch (IOException e) {
-            // Offline; stops can still be found.
-        } catch (RuntimeException e) {
-            // Some devices' geocoders throw unchecked exceptions.
-        }
-        return results;
     }
 
     void render() {

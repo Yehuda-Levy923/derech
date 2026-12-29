@@ -461,10 +461,7 @@ public class GoActivity extends BaseActivity {
                     Uri.parse(String.format(Locale.US, "google.navigation:q=%.6f,%.6f&mode=w", target[0], target[1]))));
         } catch (RuntimeException e) {
             try {
-                startActivity(new Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse(String.format(
-                                Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f", target[0], target[1], target[0], target[1]))));
+                Places.openInMaps(this, target[0], target[1]);
             } catch (RuntimeException e2) {
                 Ui.toast(this, "No maps app found");
             }

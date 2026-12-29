@@ -36,6 +36,8 @@ After that, Derech tells you when there's a new version, and you tap Update.
 - Says what each route costs, with free changes and discounts counted.
 - Can also look for the lowest price, less walking, fewer changes, or a lower chance of missing a bus.
 - Follows your ride and tells you when to leave, when the bus is coming and when to get off. If you miss a change, it finds a new route.
+- Opens with the route when you share an address, a map link or a location from another app, or paste a message into the search box. Only the address or the link is looked up, never the rest of the message.
+- Puts a button that opens Moovit on the notification when your bus comes, if you have it, so you can pay.
 - Shows live buses on a map, and the next departures at any stop, in the app or in a widget.
 - Finds the last way home before Shabbat, holidays and the end of the day.
 
@@ -61,6 +63,7 @@ The code is in `app/src/main/java/com/derech/app`. Good places to start:
 - `Fares` works out what a route costs, and `FareSearch` finds the cheapest one.
 - `LiveFeed` matches live bus positions to the timetable.
 - `GuideService` follows a ride in the background.
+- `SharedText` finds the address in a shared message, and `MapLink` reads links from map apps.
 
 ## Data
 

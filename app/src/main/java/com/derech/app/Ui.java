@@ -333,6 +333,11 @@ final class Ui {
         }
     }
 
+    static void hideToast(Activity activity) {
+        pendingToast = null;
+        showPendingToast(activity);
+    }
+
     /** Also shows a message from a screen that has just closed. */
     static void showPendingToast(Activity activity) {
         View old = toastView == null ? null : toastView.get();
