@@ -1,8 +1,8 @@
 {
-  "code": 19,
-  "name": "2.4.2",
-  "what": "Best time over several days: the other times it shows now always count the chance of missing a bus.",
-  "size": 473118,
-  "sha256": "7b129e969d6d11487ba3d648d3dfc3eaa1e507a65092312988f7d9fe6213dedd",
-  "at": "b6a9ce4e99435c982ea93ff2cd64e32c4a3b0d34"
+  "code": 20,
+  "name": "2.5",
+  "what": "Share an address or a location to Derech and it opens with the route. When your bus comes, a button on the notification opens Moovit to pay.",
+  "size": 485406,
+  "sha256": "1a463f6459929e110fd6362efa9edc020ef98b3b2ca4c0ade026d524d5b7075f",
+  "at": "327c0e7862b2f6eb561e4ff6aba3b7a42a7f2d9a"
 }
