@@ -141,7 +141,7 @@ public class TripActivity extends BaseActivity {
     }
 
     private void showTrip() {
-        Footpaths.applyToTrip(timetable, Prefs.options(this), ride);
+        Footpaths.applyToTrip(timetable, Prefs.options(this), ride, ends);
         map.markers.clear();
         map.tracks.clear();
         map.labels.clear();
@@ -176,7 +176,7 @@ public class TripActivity extends BaseActivity {
         Trip was = ride;
         Timetable timetable = this.timetable;
         Footpaths.EXECUTOR.execute(() -> {
-            if (!Footpaths.requestFor(timetable, Collections.singletonList(was), 8)) {
+            if (!Footpaths.requestFor(timetable, Collections.singletonList(was), ends, true, 8)) {
                 return;
             }
             Footpaths.apply(timetable);
@@ -493,7 +493,12 @@ public class TripActivity extends BaseActivity {
         if (last && leg.metres < 15) {
             return;
         }
-        texts.addView(ui.body("Walk " + Names.formatMinutes(Math.max(60, leg.seconds())) + " to " + where));
+        boolean isGuess = Footpaths.isGuess(timetable, leg, ends);
+        texts.addView(ui.body("Walk " + (isGuess ? "about " : "") + Names.formatMinutes(Math.max(60, leg.seconds()))
+                + " to " + where));
+        if (isGuess) {
+            texts.addView(ui.text("A straight-line guess. The real walk can be longer.", 14, ui.WARN, Ui.MEDIUM));
+        }
         texts.addView(ui.small(Names.formatDistance(leg.metres) + ", tap for walking directions"));
         row.addView(texts, Ui.fillWeight());
         double lat = last ? ends[2] : timetable.stopLat[leg.toStop] / 1e6;

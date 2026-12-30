@@ -447,12 +447,9 @@ public class NextActivity extends BaseActivity {
         row.addView(texts, Ui.fillWeight());
         double[] at = currentPlace();
         if (at != null) {
-            int distance = (int) (Math.hypot(
-                            timetable.stopX[rowStop] - Timetable.toX(at[1]),
-                            timetable.stopY[rowStop] - Timetable.toY(at[0]))
-                    * Planner.DETOUR);
-            if (distance < 3000) {
-                row.addView(ui.distanceLabel(distance, 14), ui.wrapContent(10, 0, 0, 0));
+            Walk walk = Walk.to(timetable, at, rowStop);
+            if (walk.metres < 3000) {
+                row.addView(ui.distanceLabel(walk, 14), ui.wrapContent(10, 0, 0, 0));
             }
         }
         ui.tappable(row, 0, view -> {
@@ -599,8 +596,8 @@ public class NextActivity extends BaseActivity {
             footer.setMinimumHeight(ui.dp(40));
             footer.addView(
                     ui.stopLabel("from ", timetable, board.stop, "  ▾", 16, ui.INK, Ui.REGULAR), Ui.fillWeight());
-            if (board.metres >= 0 && board.metres < 20000) {
-                footer.addView(ui.distanceLabel(board.metres, 15), ui.wrapContent(10, 0, 0, 0));
+            if (board.walk != null && board.walk.metres < 20000) {
+                footer.addView(ui.distanceLabel(board.walk, 15), ui.wrapContent(10, 0, 0, 0));
             }
             ui.tappable(footer, 0, view -> {
                 direction = board.patterns;

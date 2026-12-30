@@ -32,6 +32,7 @@ After that, Derech tells you when there's a new version, and you tap Update.
 
 - Finds the fastest route with any number of changes, leaving now, leaving later or arriving by a time.
 - Finds the best time to leave between two times or any time that day, on one day or for several days at once.
+- Uses the real way on foot to the first stop and from the last one, and says so when a walk is only a guess.
 - Says when waiting a little makes the trip shorter.
 - Says what each route costs, with free changes and discounts counted.
 - Can also look for the lowest price, less walking, fewer changes, or a lower chance of missing a bus.
@@ -41,7 +42,7 @@ After that, Derech tells you when there's a new version, and you tap Update.
 - Shows live buses on a map, and the next departures at any stop, in the app or in a widget.
 - Finds the last way home before Shabbat, holidays and the end of the day.
 
-Routes are calculated on the phone. There is no account and no tracking. If the app crashes, the reason stays on the phone unless you share it.
+Routes are calculated on the phone. There is no account and no tracking. To measure walks, the start and destination are sent to the walking server below. You can turn that off in the settings. If the app crashes, the reason stays on the phone unless you share it.
 
 ## Building
 
@@ -60,6 +61,7 @@ The code is in `app/src/main/java/com/derech/app`. Good places to start:
 
 - `GtfsImporter` turns the Ministry's GTFS feed (about 700 MB of text) into one compact file, and `Timetable` reads it.
 - `Planner` finds the routes, using [RAPTOR](https://www.microsoft.com/en-us/research/?p=162045).
+- `DoorWalks` gets the real walks around the start and the destination for it.
 - `Fares` works out what a route costs, and `FareSearch` finds the cheapest one.
 - `LiveFeed` matches live bus positions to the timetable.
 - `GuideService` follows a ride in the background.
@@ -71,7 +73,7 @@ The code is in `app/src/main/java/com/derech/app`. Good places to start:
 - Prices: the Ministry's fare files, checked against its [price list](https://bus.gov.il/FaresDistance)
 - Live positions: [Open Bus](https://open-bus-siri-requester.hasadna.org.il/) by Hasadna
 - Predicted arrivals: [curlbus](https://curlbus.app/)
-- Walking directions: the [OpenStreetMap routing server](https://routing.openstreetmap.de) run by FOSSGIS
+- Walks: the [OpenStreetMap routing server](https://routing.openstreetmap.de) run by FOSSGIS
 - Maps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors
 
 Derech is not an official app.

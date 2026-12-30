@@ -92,6 +92,8 @@ final class AppData {
             usualDelays = UsualDelays.load(usualDelaysFile);
         }
         Footpaths.load(new File(context.getFilesDir(), "paths.bin"));
+        DoorWalks.isAllowed = Prefs.useFootpaths(context);
+        DoorWalks.load(new File(context.getFilesDir(), "doors.bin"));
         if (timetable != null) {
             return true;
         }

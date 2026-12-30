@@ -92,7 +92,7 @@ public class MapActivity extends BaseActivity {
                 int fromLon = (int) ((leg.fromStop < 0 ? ends[1] : timetable.stopLon[leg.fromStop] / 1e6) * 1e6);
                 int toLat = (int) ((leg.toStop < 0 ? ends[2] : timetable.stopLat[leg.toStop] / 1e6) * 1e6);
                 int toLon = (int) ((leg.toStop < 0 ? ends[3] : timetable.stopLon[leg.toStop] / 1e6) * 1e6);
-                points = Footpaths.pointsBetween(timetable, leg.fromStop, leg.toStop);
+                points = Footpaths.pointsOf(timetable, leg, ends);
                 if (points != null) {
                     int[] withEnds = new int[points.length + 4];
                     withEnds[0] = fromLat;
@@ -108,7 +108,10 @@ public class MapActivity extends BaseActivity {
                 if (leg.metres >= 15) {
                     int[] middle = middlePoint(points);
                     map.labels.add(new TileMap.Label(
-                            middle[0] / 1e6, middle[1] / 1e6, Names.formatMinutes(Math.max(60, leg.seconds()))));
+                            middle[0] / 1e6,
+                            middle[1] / 1e6,
+                            (Footpaths.isGuess(timetable, leg, ends) ? "~" : "")
+                                    + Names.formatMinutes(Math.max(60, leg.seconds()))));
                 }
             } else {
                 points = LegTracker.between(timetable, timetable.linePattern[leg.line], leg.board, leg.alight);

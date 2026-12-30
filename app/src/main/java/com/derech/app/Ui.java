@@ -441,7 +441,13 @@ final class Ui {
     }
 
     TextView walkLabel(long secs, float size) {
-        TextView label = text(Names.formatMinutes(Math.max(60, secs)), size, MUTED, MEDIUM);
+        return walkLabel(secs, size, false);
+    }
+
+    /** Walking minutes, marked with "~" if they are only a guess from the straight line. */
+    TextView walkLabel(long secs, float size, boolean isGuess) {
+        String length = Names.formatMinutes(Math.max(60, secs));
+        TextView label = text((isGuess ? "~" : "") + length, size, MUTED, MEDIUM);
         Drawable icon = context.getDrawable(R.drawable.walk).mutate();
         icon.setTint(MUTED);
         int iconSize = Math.round(TypedValue.applyDimension(
@@ -451,15 +457,15 @@ final class Ui {
         label.setCompoundDrawablePadding(dp(1));
         label.setGravity(Gravity.CENTER_VERTICAL);
         label.setMaxLines(1);
-        label.setContentDescription("walk " + Names.formatMinutes(Math.max(60, secs)));
+        label.setContentDescription((isGuess ? "walk about " : "walk ") + length);
         return label;
     }
 
     /** Walking minutes for nearby stops, or the distance for others. */
-    TextView distanceLabel(int metres, float size) {
-        return metres <= 3000
-                ? walkLabel((long) (metres / Prefs.options(context).speed), size)
-                : text(Names.formatDistance(metres), size, MUTED, REGULAR);
+    TextView distanceLabel(Walk walk, float size) {
+        return walk.metres <= 3000
+                ? walkLabel((long) (walk.metres / Prefs.options(context).speed), size, walk.isGuess)
+                : text(Names.formatDistance(walk.metres), size, MUTED, REGULAR);
     }
 
     int timeColumnWidth(int width) {

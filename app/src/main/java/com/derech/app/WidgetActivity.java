@@ -86,11 +86,9 @@ public class WidgetActivity extends BaseActivity {
                     list.addView(ui.sectionHeader(location != null ? "Near you" : "Near where you last were"));
                 }
                 for (int i = 0; i < closest.length; i += 2) {
-                    addStop(
-                            closest[i],
-                            Names.formatMinutes(Math.max(
-                                            60, (long) (closest[i + 1] * Planner.DETOUR / Prefs.options(this).speed)))
-                                    + " walk");
+                    Walk walk = Walk.to(timetable, near, closest[i]);
+                    long seconds = Math.max(60, (long) (walk.metres / Prefs.options(this).speed));
+                    addStop(closest[i], (walk.isGuess ? "about " : "") + Names.formatMinutes(seconds) + " walk");
                 }
             }
             return;

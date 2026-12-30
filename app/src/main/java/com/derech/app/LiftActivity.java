@@ -215,6 +215,7 @@ public class LiftActivity extends BaseActivity {
                                         : "")),
                         ui.fillWidth(0, 2, 0, 0));
                 FlowLayout chips = new FlowLayout(this, ui.dp(5), ui.dp(6));
+                double[] ends = {resolvedOrigin[0], resolvedOrigin[1], ownTo.lat, ownTo.lon};
                 boolean first = true;
                 StringBuilder text = new StringBuilder();
                 boolean live = false;
@@ -227,7 +228,7 @@ public class LiftActivity extends BaseActivity {
                     }
                     first = false;
                     if (leg.walk) {
-                        chips.addView(ui.walkLabel(leg.seconds(), 14));
+                        chips.addView(ui.walkLabel(leg.seconds(), 14, Footpaths.isGuess(timetable, leg, ends)));
                     } else {
                         chips.addView(ui.lineBadge(timetable, timetable.routeOf(leg.line), 15));
                         live |= leg.live;
@@ -326,6 +327,7 @@ public class LiftActivity extends BaseActivity {
         Trip[] alone = {null, null};
         runInBackground(
                 () -> {
+                    DoorWalks.prepare(timetable, settings.maxWalk, resolvedOrigin, to);
                     LiveFeed live = Math.abs(time - AppData.now()) < 5400 ? AppData.freshLiveFeed() : null;
                     found.addAll(LiftPlanner.dropOffs(
                             timetable, settings, live, resolvedOrigin, driverGoal, to, time, by, AppData.now(), extra));

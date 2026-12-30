@@ -180,7 +180,7 @@ public class SettingsActivity extends Activity {
                 (button, on) -> Prefs.trempEnabled(this, on));
         addSwitch(
                 "Real walking paths",
-                "Walks between stops go by the streets",
+                walkingPathsText(),
                 Prefs.useFootpaths(this),
                 (button, on) -> Prefs.useFootpaths(this, on));
 
@@ -295,13 +295,16 @@ public class SettingsActivity extends Activity {
         addParagraph(
                 "Estimates",
                 "The chance of missing a bus comes from live times and usual delays. Walks go by the"
-                        + " streets where those are known. Other walks are the straight line plus 30%.");
+                        + " streets where those are known. A walk marked ~ is the straight line plus 30%.");
         addParagraph(
                 "Privacy",
                 "No ads and no account, and nothing about you is collected. Routes are worked out on"
                         + " your phone. Derech asks curlbus.app about the stops you look at, a walking"
-                        + " server about the way between two stops, OpenStreetMap for the map, and"
-                        + " GitHub for new versions.");
+                        + " server for the way on foot, OpenStreetMap for the map, and"
+                        + " GitHub for new versions. The walking server, run by the FOSSGIS association in"
+                        + " Germany, gets your start and destination, and where you are during a ride if you"
+                        + " leave the planned walk. It keeps a log. Turn off Real walking paths to send it"
+                        + " nothing.");
         addParagraph(
                 "Sources",
                 "Timetable, prices and live times: Israel's Ministry of Transport, through Open Bus"
@@ -399,6 +402,18 @@ public class SettingsActivity extends Activity {
                 render();
             });
         });
+    }
+
+    private String walkingPathsText() {
+        String sends = "Your start and destination go to a walking server";
+        if (!Prefs.useFootpaths(this)) {
+            return sends;
+        }
+        long answeredAt = WalkServer.answeredAt();
+        return sends
+                + (WalkServer.isResting()
+                        ? ". It isn't answering now"
+                        : answeredAt > 0 ? ". It last answered at " + IsraelTime.formatTime(answeredAt) : "");
     }
 
     private static String minutesLabel(int seconds) {

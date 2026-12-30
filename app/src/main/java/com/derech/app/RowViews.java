@@ -217,8 +217,8 @@ final class RowViews {
         if (entry.stop >= 0) {
             LinearLayout header = ui.row();
             header.addView(alignLeft(ui.text(entry.title, 19, ui.INK, Ui.MEDIUM)), Ui.fillWeight());
-            if (entry.metres >= 0 && entry.metres < 20000) {
-                header.addView(ui.distanceLabel(entry.metres, 15), ui.wrapContent(10, 0, 0, 0));
+            if (entry.walk != null && entry.walk.metres < 20000) {
+                header.addView(ui.distanceLabel(entry.walk, 15), ui.wrapContent(10, 0, 0, 0));
             }
             column.addView(header);
             column.addView(alignLeft(ui.text(
@@ -268,10 +268,8 @@ final class RowViews {
                     ui.MUTED,
                     Ui.REGULAR));
             lineRow.addView(lineTexts, Ui.fillWeight());
-            int far = entry.metresToStops.get(entry.departures.indexOf(departure));
-            if (far >= 0) {
-                lineRow.addView(ui.distanceLabel(far, 14), ui.wrapContent(8, 0, 0, 0));
-            }
+            Walk walk = entry.walksToStops.get(entry.departures.indexOf(departure));
+            lineRow.addView(ui.distanceLabel(walk, 14), ui.wrapContent(8, 0, 0, 0));
             lineRow.addView(timeCell(ui, departure, now, 18), ui.wrapContent(10, 0, 0, 0));
             column.addView(lineRow, ui.fillWidth(0, 8, 0, 0));
         }

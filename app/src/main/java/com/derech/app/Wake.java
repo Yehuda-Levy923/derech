@@ -93,14 +93,11 @@ public class Wake extends BroadcastReceiver {
             return null;
         }
         long now = AppData.now();
+        Planner.Options options = Prefs.options(context);
+        double[] home = {homePlace.lat, homePlace.lon};
+        DoorWalks.prepare(timetable, options.maxWalk, origin, home);
         return LastTrip.find(
-                timetable,
-                Prefs.options(context),
-                AppData.freshLiveFeed(),
-                origin,
-                new double[] {homePlace.lat, homePlace.lon},
-                LastTrip.serviceDayOf(now),
-                now);
+                timetable, options, AppData.freshLiveFeed(), origin, home, LastTrip.serviceDayOf(now), now);
     }
 
     static void checkLastWayHome(Context context, boolean due) {

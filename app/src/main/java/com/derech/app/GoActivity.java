@@ -297,6 +297,9 @@ public class GoActivity extends BaseActivity {
             header.addView(row, ui.fillWidth(0, 10, 0, 0));
         }
         header.addView(ui.text(guide.detail, 19, ui.INK, Ui.REGULAR), ui.fillWidth(0, 8, 0, 0));
+        if (guide.isWalkGuessed) {
+            header.addView(ui.text(RideGuide.GUESSED_WALK, 17, ui.WARN, Ui.MEDIUM), ui.fillWidth(0, 6, 0, 0));
+        }
         if (guide.warning != null) {
             header.addView(ui.text(guide.warning, 17, ui.WARN, Ui.MEDIUM), ui.fillWidth(0, 6, 0, 0));
         }

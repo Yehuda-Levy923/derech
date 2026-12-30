@@ -66,7 +66,7 @@ final class Planner {
     static final int MAX_FEEDERS = 6;
     private static final int REMOVED = -2;
     // The longest way to offer walking for all of it, in metres.
-    private static final int MOST_WALKING = 4000;
+    static final int MOST_WALKING = 4000;
 
     private static final ExecutorService POOL = Executors.newFixedThreadPool(3, task -> {
         Thread thread = new Thread(task, "routes");
@@ -91,6 +91,7 @@ final class Planner {
 
     // Kept for the whole search, since new footpaths can arrive during it.
     private Timetable.FootLinks footLinks;
+    private DoorWalks[] doors;
     // Walking time by straight-line metres.
     private final int[] walkSeconds;
 
@@ -266,6 +267,7 @@ final class Planner {
         this.options = options;
         this.live = live;
         footLinks = timetable.footLinks();
+        doors = DoorWalks.known();
         baseDay = IsraelTime.dayOf(when);
         for (int i = 0; i < 4; i++) {
             dayMidnights[i] = IsraelTime.midnight(baseDay - 1 + i);
@@ -282,13 +284,56 @@ final class Planner {
         nextWalkLabel = new int[n];
         isMarked = new boolean[n];
         egressSeconds = new int[n];
-        walkSeconds = new int[Math.max(options.maxWalk, Timetable.LINK_METRES) + 2];
+        walkSeconds = new int[Math.max(options.maxWalk * 2, Timetable.LINK_METRES) + 2];
         for (int i = 0; i < walkSeconds.length; i++) {
             walkSeconds[i] = (int) (i * DETOUR / options.speed);
         }
         linePosition = new int[timetable.lineCount()];
         Arrays.fill(linePosition, -1);
         Arrays.fill(egressSeconds, -1);
+    }
+
+    /** Searches count in straight-line metres, so a real walk becomes the straight line it is usual for. */
+    private static int toStraightMetres(int metres) {
+        return (int) Math.round(metres / DETOUR);
+    }
+
+    /**
+     * The stops within walking distance of a point, as pairs of stop and metres. If the real walks are all
+     * too long, only the closest stop.
+     */
+    private void stopsNear(int x, int y, IntList out) {
+        timetable.stopsWithin(x, y, options.maxWalk, out);
+        DoorWalks door = DoorWalks.around(doors, x, y);
+        if (door == null) {
+            return;
+        }
+        int kept = 0;
+        int closest = -1;
+        int closestMetres = walkSeconds.length;
+        for (int i = 0; i < out.size; i += 2) {
+            int stop = out.items[i];
+            int real = door.metresTo(timetable.stopCode[stop]);
+            int metres = real == DoorWalks.UNKNOWN ? out.items[i + 1] : toStraightMetres(real);
+            if (metres < closestMetres) {
+                closestMetres = metres;
+                closest = stop;
+            }
+            if (metres <= options.maxWalk) {
+                out.items[kept++] = stop;
+                out.items[kept++] = metres;
+            }
+        }
+        if (kept == 0 && closest >= 0) {
+            out.items[kept++] = closest;
+            out.items[kept++] = closestMetres;
+        }
+        out.size = kept;
+    }
+
+    private int metresBetween(int x1, int y1, int x2, int y2) {
+        int real = DoorWalks.metresBetween(doors, x1, y1, x2, y2);
+        return real == DoorWalks.UNKNOWN ? (int) Math.hypot(x2 - x1, y2 - y1) : toStraightMetres(real);
     }
 
     int walkSecondsFor(int metres) {
@@ -302,6 +347,7 @@ final class Planner {
     private static final class LowerBounds {
         Timetable timetable;
         Timetable.FootLinks footLinks;
+        DoorWalks[] doors;
         int x;
         int y;
         int maxWalk;
@@ -334,7 +380,7 @@ final class Planner {
         int horizon = StopQueue.LIMIT;
         if (startX != INFINITY) {
             isOrigin = new boolean[timetable.stopCount()];
-            timetable.stopsWithin(startX, startY, options.maxWalk, nearby);
+            stopsNear(startX, startY, nearby);
             if (nearby.size == 0) {
                 isOrigin = null;
             }
@@ -348,6 +394,7 @@ final class Planner {
                     if (cached != null
                             && cached.timetable == timetable
                             && cached.footLinks == footLinks
+                            && cached.doors == doors
                             && cached.x == x
                             && cached.y == y
                             && cached.backward == backward
@@ -363,7 +410,7 @@ final class Planner {
         }
         StopQueue queue = new StopQueue(timetable.stopCount());
         if (boundSeeds == null) {
-            timetable.stopsWithin(x, y, options.maxWalk, nearby);
+            stopsNear(x, y, nearby);
             for (int k = 0; k < nearby.size; k += 2) {
                 queue.offer(nearby.items[k], walkSeconds[nearby.items[k + 1]] * walkFactor);
             }
@@ -404,6 +451,7 @@ final class Planner {
         LowerBounds result = new LowerBounds();
         result.timetable = timetable;
         result.footLinks = footLinks;
+        result.doors = doors;
         result.x = x;
         result.y = y;
         result.backward = backward;
@@ -854,7 +902,7 @@ final class Planner {
             }
             walkFromRides(0);
         } else {
-            timetable.stopsWithin(x, y, options.maxWalk, nearby);
+            stopsNear(x, y, nearby);
             for (int i = 0; i < nearby.size; i += 2) {
                 int metres = nearby.items[i + 1];
                 addStartWalk(nearby.items[i], startTime + walkSeconds[metres], metres);
@@ -1051,7 +1099,7 @@ final class Planner {
 
     /** Pairs of stop and metres. */
     IntList stopsAround(int x, int y) {
-        timetable.stopsWithin(x, y, options.maxWalk, nearby);
+        stopsNear(x, y, nearby);
         return nearby;
     }
 
@@ -1390,7 +1438,7 @@ final class Planner {
             }
             walkFromRidesWithCost(0, goal);
         } else {
-            timetable.stopsWithin(x, y, options.maxWalk, nearby);
+            stopsNear(x, y, nearby);
             for (int i = 0; i < nearby.size; i += 2) {
                 int stop = nearby.items[i];
                 int metres = nearby.items[i + 1];
@@ -1611,7 +1659,7 @@ final class Planner {
     private void setGoal(int x, int y, int startX, int startY) {
         Arrays.fill(egressSeconds, -1);
         IntList around = new IntList(256);
-        timetable.stopsWithin(x, y, options.maxWalk, around);
+        stopsNear(x, y, around);
         for (int i = 0; i < around.size; i += 2) {
             egressSeconds[around.items[i]] = walkSeconds[around.items[i + 1]];
         }
@@ -1643,7 +1691,7 @@ final class Planner {
         int y1 = Timetable.toY(lat1);
         int x2 = Timetable.toX(lon2);
         int y2 = Timetable.toY(lat2);
-        int metres = (int) Math.hypot(x2 - x1, y2 - y1);
+        int metres = metresBetween(x1, y1, x2, y2);
         List<Trip> trips = new ArrayList<>();
         int time = (int) (when - baseMidnight);
         int count = 0;
@@ -1680,8 +1728,7 @@ final class Planner {
 
     /** How long walking all the way takes in seconds, or {@link #INFINITY} if it's too far. */
     int walkingSeconds(double lat1, double lon1, double lat2, double lon2) {
-        int metres =
-                (int) Math.hypot(Timetable.toX(lon2) - Timetable.toX(lon1), Timetable.toY(lat2) - Timetable.toY(lat1));
+        int metres = metresBetween(Timetable.toX(lon1), Timetable.toY(lat1), Timetable.toX(lon2), Timetable.toY(lat2));
         return metres * DETOUR <= MOST_WALKING ? walkSecondsFor(metres) : INFINITY;
     }
 
@@ -1730,6 +1777,7 @@ final class Planner {
         Planner helper = new Planner(timetable, options.withAim(aim), live, baseMidnight + 43200);
         helper.parent = parent == null ? this : parent;
         helper.footLinks = footLinks;
+        helper.doors = doors;
         helper.usualDelays = usualDelays;
         helper.currentTime = currentTime;
         return helper;
@@ -1739,6 +1787,8 @@ final class Planner {
     Planner forDay(int day) {
         Planner other = new Planner(timetable, options, null, IsraelTime.midnight(day) + 43200);
         other.parent = parent == null ? this : parent;
+        other.footLinks = footLinks;
+        other.doors = doors;
         other.usualDelays = usualDelays;
         other.currentTime = currentTime;
         return other;
@@ -1784,7 +1834,7 @@ final class Planner {
             setGoal(x2, y2, x1, y1);
             // Search a short window first and widen it if nothing is found.
             int quickest = INFINITY;
-            timetable.stopsWithin(x1, y1, options.maxWalk, nearby);
+            stopsNear(x1, y1, nearby);
             for (int i = 0; i < nearby.size; i += 2) {
                 quickest = Math.min(quickest, walkSeconds[nearby.items[i + 1]] + remaining[nearby.items[i]]);
             }
@@ -2061,7 +2111,7 @@ final class Planner {
         }
         waitedSeconds = 0;
         // Walking all the way has no transfers and no risk, so consider it if it isn't far.
-        int metres = (int) Math.hypot(x2 - x1, y2 - y1);
+        int metres = metresBetween(x1, y1, x2, y2);
         if (metres * DETOUR <= MOST_WALKING && !isCancelled()) {
             int seconds = walkSecondsFor(metres);
             Trip walkOnly = new Trip();
@@ -2107,7 +2157,7 @@ final class Planner {
         backward = false;
         setGoal(x2, y2, x1, y1);
         int quickest = INFINITY;
-        timetable.stopsWithin(x1, y1, options.maxWalk, nearby);
+        stopsNear(x1, y1, nearby);
         for (int i = 0; i < nearby.size; i += 2) {
             quickest = Math.min(quickest, walkSeconds[nearby.items[i + 1]] + remaining[nearby.items[i]]);
         }
@@ -2580,11 +2630,14 @@ final class Planner {
         Arrays.fill(egressSeconds, -1);
         int[] via = new int[n];
         long[] best = null;
+        DoorWalks goalDoor = DoorWalks.around(doors, x2, y2);
         // Include stops within walking distance of each one, and the goal itself if it is close enough.
         for (int i = 0; i < stops.length; i++) {
             int stop = stops[i];
-            int metres = (int) Math.sqrt((double) (timetable.stopX[stop] - x2) * (timetable.stopX[stop] - x2)
-                    + (double) (timetable.stopY[stop] - y2) * (timetable.stopY[stop] - y2));
+            int real = goalDoor == null ? DoorWalks.UNKNOWN : goalDoor.metresTo(timetable.stopCode[stop]);
+            int metres = real == DoorWalks.UNKNOWN
+                    ? (int) Math.hypot(timetable.stopX[stop] - x2, timetable.stopY[stop] - y2)
+                    : toStraightMetres(real);
             if (metres <= options.maxWalk) {
                 long leave = arrive - walkSeconds[metres] - seconds[i];
                 if (leave >= floor && (best == null || leave > best[1])) {

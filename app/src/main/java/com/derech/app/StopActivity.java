@@ -78,12 +78,9 @@ public class StopActivity extends BaseActivity {
                 Ui.fillWeight());
         Location location = LocationTracker.recentLocation(1800);
         if (location != null) {
-            int distance = (int) (Math.hypot(
-                            timetable.stopX[stop] - Timetable.toX(location.getLongitude()),
-                            timetable.stopY[stop] - Timetable.toY(location.getLatitude()))
-                    * Planner.DETOUR);
-            if (distance < 20000) {
-                row.addView(ui.distanceLabel(distance, 17), ui.wrapContent(10, 0, 0, 0));
+            Walk walk = Walk.to(timetable, new double[] {location.getLatitude(), location.getLongitude()}, stop);
+            if (walk.metres < 20000) {
+                row.addView(ui.distanceLabel(walk, 17), ui.wrapContent(10, 0, 0, 0));
             }
         }
         screen.list.addView(row);

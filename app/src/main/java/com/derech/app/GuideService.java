@@ -42,6 +42,7 @@ public class GuideService extends Service {
     static volatile boolean resuming;
     // How long after its arrival time a ride is dropped.
     static final long OVERDUE_SECONDS = 5400;
+    private static final int WALKS_GAP_SECONDS = 180;
     private static final int PAY_FROM_SECONDS = 200;
     private static final int PAY_UNTIL_SECONDS = 600;
 
@@ -61,6 +62,7 @@ public class GuideService extends Service {
     private boolean confirmedOnBoard;
     private boolean connectionMissed;
     private long trempCheckedAt;
+    private long walksAskedAt;
     private List<LiveFeed.Eta> arrivals;
     private long reroutedAt;
     private int notificationBase = 10;
@@ -628,7 +630,7 @@ public class GuideService extends Service {
         trempCheckedAt = 0;
         arrivals = null;
         notificationBase = 10;
-        Footpaths.applyToTrip(timetable, Prefs.options(this), ride);
+        Footpaths.applyToTrip(timetable, Prefs.options(this), ride, ends);
         Prefs.savedRide(this, TripCodec.encode(timetable, ride, destination, ends));
         // Start at the first ride that isn't over yet.
         List<Trip.Leg> rides = ride.rides();
@@ -661,6 +663,8 @@ public class GuideService extends Service {
         if (!loading && trip == ride) {
             loading = true;
             AppData.BACKGROUND.execute(() -> {
+                Trip followed = ride;
+                boolean hasNewWalks = prepareWalks();
                 List<Trip.Leg> rides = ride.rides();
                 if (currentLeg < rides.size()) {
                     AppData.refreshLiveFeed();
@@ -678,6 +682,9 @@ public class GuideService extends Service {
                 checkTremp();
                 AppData.onMainThread(() -> {
                     loading = false;
+                    if (alive && hasNewWalks && followed == ride) {
+                        Footpaths.applyToTrip(timetable, Prefs.options(this), ride, ends);
+                    }
                     if (alive && reroute != null) {
                         applyReroute(reroute);
                     } else if (alive && gave) {
@@ -692,6 +699,29 @@ public class GuideService extends Service {
                 });
             });
         }
+    }
+
+    /** Gets the real walks to the first stop and to the destination. Returns whether anything new arrived. */
+    private boolean prepareWalks() {
+        double[] goal = ends;
+        if (goal == null) {
+            return false;
+        }
+        double[] here = currentPlace();
+        // On the planned walk, its length says enough, and the server isn't asked again at every step.
+        double[] start = here == null || RideGuide.isOnPlannedWalk(timetable, ride, here, goal)
+                ? new double[] {goal[0], goal[1]}
+                : here;
+        boolean isWalkingToFirst = currentLeg == 0 && !riding && ride.startStop < 0;
+        // Someone who goes there by car passes a new place every time.
+        if (isWalkingToFirst && start == here && DoorWalks.around(here) == null) {
+            long now = AppData.now();
+            isWalkingToFirst = now - walksAskedAt >= WALKS_GAP_SECONDS || now < walksAskedAt;
+            walksAskedAt = isWalkingToFirst ? now : walksAskedAt;
+        }
+        return DoorWalks.prepare(
+                timetable, Prefs.options(this).maxWalk, isWalkingToFirst ? start : null, new double[] {goal[2], goal[3]
+                });
     }
 
     /** Reassesses the trip when its times change, and at least every two minutes. */
@@ -775,11 +805,8 @@ public class GuideService extends Service {
         Trip.Leg leg = rides.get(currentLeg);
         double[] goal = ends;
         double[] place = currentPlace();
-        long walk = place == null
-                ? 0
-                : RideGuide.walkSeconds(Prefs.options(this), RideGuide.metresBetween(place, new double[] {
-                    timetable.stopLat[leg.fromStop] / 1e6, timetable.stopLon[leg.fromStop] / 1e6
-                }));
+        long walk =
+                place == null ? 0 : (long) (Walk.to(timetable, place, leg.fromStop).metres / Prefs.options(this).speed);
         if (walk > 1800) {
             return;
         }
@@ -874,6 +901,7 @@ public class GuideService extends Service {
         if (here == null) {
             here = new double[] {timetable.stopLat[current.fromStop] / 1e6, timetable.stopLon[current.fromStop] / 1e6};
         }
+        DoorWalks.prepare(timetable, Prefs.options(found).maxWalk, here, new double[] {ends[2], ends[3]});
         Planner planner =
                 Planner.withUsualDelays(timetable, Prefs.options(found).withAim(trip.aim), info, now);
         planner.setFreeUntil(Fares.freeUntilAfter(timetable, trip, leg));
@@ -1085,6 +1113,7 @@ public class GuideService extends Service {
                                 : ""),
                 guide.detail
                         + (guide.warning == null ? "" : ". " + guide.warning)
+                        + (guide.isWalkGuessed ? ". " + RideGuide.GUESSED_WALK : "")
                         + (hasLocation || !LocationTracker.isAllowed(this) ? "" : ". Tap so it can see where you are"));
         if (currentLeg >= rides.size() || riding) {
             return;
@@ -1095,7 +1124,11 @@ public class GuideService extends Service {
         long in = times.from - now;
         if (currentLeg == 0 && guide.kind == RideGuide.WALK && now < times.from && alertsGiven.add("leave")) {
             if (!confirmedOnBoard) {
-                alert("alert", notificationBase + 8, "Time to leave for the " + num, guide.detail);
+                alert(
+                        "alert",
+                        notificationBase + 8,
+                        "Time to leave for the " + num,
+                        guide.detail + (guide.isWalkGuessed ? ". " + RideGuide.GUESSED_WALK : ""));
             }
         }
         if (guide.kind == RideGuide.IN_CAR) {

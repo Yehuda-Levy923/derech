@@ -25,9 +25,12 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.Future;
 
 /** The home screen: route search, lines and stops, and the map. */
 public class MainActivity extends Activity {
+    static final String GUESSED_WALKS = "~ is a straight-line guess. The real walk can be longer, so leave early.";
+
     /** Set by other screens to plan a route from or to a place. */
     static Prefs.Place pendingPlace;
     // Text shared from another app, until the timetable is ready.
@@ -120,6 +123,8 @@ public class MainActivity extends Activity {
     private boolean locationAsked;
 
     private int footpathRounds;
+    // Whether real walks may still arrive for this search. Until then a guess isn't worth a warning.
+    private boolean checkingWalks;
 
     private EditText browseInput;
     private LinearLayout browseList;
@@ -1259,6 +1264,7 @@ public class MainActivity extends Activity {
     private void startSearch() {
         message = null;
         footpathRounds = 0;
+        checkingWalks = Prefs.useFootpaths(this);
         Arrays.fill(tripByAim, null);
         Arrays.fill(aimFoundAt, 0);
         fastestTrips = null;
@@ -1341,6 +1347,8 @@ public class MainActivity extends Activity {
         if (requestedMode == BEST_TIME) {
             TimeRange wantedRange = range;
             AppData.BACKGROUND.execute(() -> {
+                // Comparing a whole day twice would take longer than waiting for the walks.
+                DoorWalks.prepare(planTimetable, options.maxWalk, origin, goal);
                 if (wantedRange.isSeveralDays()) {
                     planSeveralDays(generation, planTimetable, options, wantedRange, newEnds);
                 } else {
@@ -1350,8 +1358,10 @@ public class MainActivity extends Activity {
             return;
         }
         boolean near = Math.abs(at - now) < 2 * 3600;
+        Future<Boolean> walks =
+                DoorWalks.isAllowed ? DoorWalks.request(planTimetable, options.maxWalk, origin, goal) : null;
         AppData.BACKGROUND.execute(() -> {
-            // Answer from the current data first, then with fresh positions, then with predictions.
+            // Answer from the current data first, then with real walks and fresh positions, then with predictions.
             LiveFeed live = near ? AppData.freshLiveFeed() : null;
             List<Trip> found = findForScreen(
                     planTimetable,
@@ -1375,7 +1385,11 @@ public class MainActivity extends Activity {
                 if (generation != searchGeneration) {
                     return;
                 }
-                if (newerFeed != live) {
+                boolean hasNewWalks = walks != null && DoorWalks.await(walks);
+                if (generation != searchGeneration) {
+                    return;
+                }
+                if (newerFeed != live || hasNewWalks) {
                     live = newerFeed;
                     found = findForScreen(planTimetable, options, live, origin, goal, at, requestedMode, -1, newEnds);
                 }
@@ -1404,6 +1418,13 @@ public class MainActivity extends Activity {
                             requestedMode,
                             -1,
                             newEnds);
+                }
+            } else if (walks != null) {
+                if (trips == null || trips.isEmpty()) {
+                    showTrips(generation, found, newEnds, false);
+                }
+                if (DoorWalks.await(walks)) {
+                    found = findForScreen(planTimetable, options, live, origin, goal, at, requestedMode, -1, newEnds);
                 }
             }
             showTrips(generation, found, newEnds, true);
@@ -1759,12 +1780,28 @@ public class MainActivity extends Activity {
         // A whole day takes longer to search again.
         int mostRounds = timeMode == BEST_TIME ? 1 : 3;
         if (!Prefs.useFootpaths(this) || footpathRounds >= mostRounds || this.timetable == null) {
+            if (checkingWalks) {
+                checkingWalks = false;
+                redrawResults();
+            }
             return;
         }
         Timetable timetable = this.timetable;
-        List<Trip> first = new ArrayList<>(found.subList(0, Math.min(4, found.size())));
+        double[] tripEnds = ends;
         Footpaths.EXECUTOR.execute(() -> {
-            if (generation != searchGeneration || !Footpaths.requestFor(timetable, first, 6)) {
+            if (generation != searchGeneration) {
+                return;
+            }
+            // The walks around the door may have come too late for the search.
+            boolean isNew = usesOldWalks(timetable, found, tripEnds);
+            isNew |= Footpaths.requestFor(timetable, found, tripEnds, false, 8);
+            if (!isNew) {
+                AppData.onMainThread(() -> {
+                    if (generation == searchGeneration) {
+                        checkingWalks = false;
+                        redrawResults();
+                    }
+                });
                 return;
             }
             Footpaths.apply(timetable);
@@ -1776,6 +1813,18 @@ public class MainActivity extends Activity {
                 plan();
             });
         });
+    }
+
+    /** Whether a walk on these trips differs from what is known by now. */
+    private static boolean usesOldWalks(Timetable timetable, List<Trip> trips, double[] ends) {
+        for (Trip trip : trips) {
+            for (Trip.Leg leg : trip.legs) {
+                if (Footpaths.isOutdated(timetable, leg, ends)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private long searchTime() {
@@ -1845,6 +1894,9 @@ public class MainActivity extends Activity {
         if (near && !planning && AppData.freshLiveFeed() == null && AppData.liveProblem != null) {
             list.addView(ui.pad(ui.text(AppData.liveProblem, 15, ui.WARN, Ui.MEDIUM), 16, 14, 16, 0));
         }
+        if (!trips.isEmpty() && isWorthWarning(trips.get(0))) {
+            list.addView(ui.pad(ui.text(GUESSED_WALKS, 15, ui.WARN, Ui.MEDIUM), 16, 14, 16, 0));
+        }
         if (timeMode == BEST_TIME && range.isSeveralDays()) {
             if (acrossDays != null && !trips.isEmpty()) {
                 new AcrossDaysView(ui, timetable, acrossDaysHost).addTo(list, acrossDays, shownChoice, usualSeconds);
@@ -1853,7 +1905,9 @@ public class MainActivity extends Activity {
         }
         boolean best = true;
         boolean dots = false;
+        boolean guesses = false;
         for (Trip trip : trips) {
+            guesses |= !best && isWorthWarning(trip);
             View card = best ? topResult(trip, now) : resultRow(trip, now);
             boolean isSoonest = best && trip.rideCount() > 0 && timeMode < 2 && usualAim() == Planner.FAST;
             for (Trip.Leg leg : trip.legs) {
@@ -1900,7 +1954,11 @@ public class MainActivity extends Activity {
         }
         if (dots) {
             TextView label = ui.text(
-                    "● live     ○ timetable only" + (near && planning ? "     Checking live buses…" : ""),
+                    "● live     ○ timetable only"
+                            + (guesses ? "     ~ straight-line guess" : "")
+                            + (near && planning
+                                    ? "     Checking live buses…"
+                                    : checkingWalks ? "     Checking the walks…" : ""),
                     13,
                     ui.MUTED,
                     Ui.REGULAR);
@@ -1930,6 +1988,11 @@ public class MainActivity extends Activity {
                     }),
                     ui.fillWidth(16, 14, 16, 0));
         }
+    }
+
+    /** Whether to say that this trip's walks are a guess, since a walk that is too short means a missed bus. */
+    private boolean isWorthWarning(Trip trip) {
+        return !checkingWalks && ends != null && Footpaths.hasGuess(timetable, trip, ends);
     }
 
     private final AcrossDaysView.Host acrossDaysHost = new AcrossDaysView.Host() {
@@ -2253,7 +2316,7 @@ public class MainActivity extends Activity {
                 continue;
             }
             if (leg.walk) {
-                chips.addView(ui.walkLabel(leg.seconds(), textSize * 0.8f));
+                chips.addView(ui.walkLabel(leg.seconds(), textSize * 0.8f, Footpaths.isGuess(timetable, leg, ends)));
                 continue;
             }
             LinearLayout row = ui.row();

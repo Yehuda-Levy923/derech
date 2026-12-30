@@ -167,6 +167,10 @@ final class Prefs {
 
     static void useFootpaths(Context context, boolean value) {
         preferences(context).edit().putBoolean("paths", value).apply();
+        DoorWalks.isAllowed = value;
+        if (!value) {
+            DoorWalks.clear();
+        }
     }
 
     static boolean trempExplained(Context context) {

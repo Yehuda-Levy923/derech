@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -22,24 +23,22 @@ import java.util.concurrent.Executors;
 /**
  * Walking routes between pairs of stops, from FOSSGIS's OpenStreetMap routing server.
  *
- * <p>Each pair is requested once, at most one request per second as the server's usage policy asks,
- * and cached on the device. Only stop coordinates are sent, never the user's location. Until a
- * route is known, walks use a straight-line estimate.
+ * <p>Each pair is requested once and cached on the device. The walks to the first stop and from the last
+ * one are in {@link DoorWalks}. Until a route is known, walks use a straight-line estimate.
  */
 final class Footpaths {
-    static String routerUrl = "https://routing.openstreetmap.de/routed-foot/route/v1/driving/";
     static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     static final int MAX_KEPT = 3000;
     static final int KEEP_DAYS = 180;
     static final int MIN_METRES = 40;
-    // Tests shorten this.
-    static long requestGapMillis = 1100;
+    private static final int MOST_DOOR_PATHS = 40;
+    // About a minute on foot.
+    static final int SHORT_WALK = 80;
 
     private static final Map<Long, Path> PATHS = new HashMap<>();
+    // The way between a door and a stop, only to draw it.
+    private static final Map<String, Path> DOOR_PATHS = new LinkedHashMap<>();
     private static File file;
-    private static long lastRequestAt;
-    private static long restUntil;
-    private static int failures;
 
     static final class Path {
         int metres;
@@ -57,7 +56,7 @@ final class Footpaths {
         }
         file = stored;
         PATHS.clear();
-        lastRequestAt = restUntil = failures = 0;
+        DOOR_PATHS.clear();
         if (!stored.exists()) {
             return;
         }
@@ -135,12 +134,35 @@ final class Footpaths {
         if (timetable.stopCode[stop] <= timetable.stopCode[other]) {
             return path.points;
         }
-        int[] reversed = new int[path.points.length];
+        return reversed(path.points);
+    }
+
+    private static int[] reversed(int[] points) {
+        int[] reversed = new int[points.length];
         for (int i = 0; i < reversed.length; i += 2) {
-            reversed[i] = path.points[reversed.length - 2 - i];
-            reversed[i + 1] = path.points[reversed.length - 1 - i];
+            reversed[i] = points[reversed.length - 2 - i];
+            reversed[i + 1] = points[reversed.length - 1 - i];
         }
         return reversed;
+    }
+
+    /** The way of this walk from its start to its end, or null. */
+    static int[] pointsOf(Timetable timetable, Trip.Leg leg, double[] ends) {
+        if (leg.fromStop >= 0 && leg.toStop >= 0) {
+            return pointsBetween(timetable, leg.fromStop, leg.toStop);
+        }
+        if (leg.fromStop < 0 && leg.toStop < 0) {
+            return null;
+        }
+        Path path;
+        synchronized (Footpaths.class) {
+            path = DOOR_PATHS.get(doorKey(timetable, leg, ends));
+        }
+        if (path == null || path.points.length < 4) {
+            return null;
+        }
+        // Kept as the way from the door.
+        return leg.fromStop < 0 ? path.points : reversed(path.points);
     }
 
     private static int straightMetres(Timetable timetable, int stop, int other) {
@@ -149,121 +171,150 @@ final class Footpaths {
     }
 
     /**
-     * Requests the unknown walks on these trips. Blocks on the network. Returns true if anything
-     * new arrived.
+     * Requests the unknown walks between stops on these trips. Also asks for the way from the door and to
+     * it, if {@code withDoors} or if their length is unknown. Blocks on the network. Returns true if
+     * anything new arrived.
      */
-    static boolean requestFor(Timetable timetable, List<Trip> trips, int limit) {
-        int n = 0;
-        boolean any = false;
-        for (Trip trip : trips) {
-            for (Trip.Leg leg : trip.legs) {
-                if (!leg.walk
-                        || leg.fromStop < 0
-                        || leg.toStop < 0
-                        || timetable.stopCode[leg.fromStop] == timetable.stopCode[leg.toStop]
-                        || straightMetres(timetable, leg.fromStop, leg.toStop) < MIN_METRES) {
-                    continue;
+    static boolean requestFor(Timetable timetable, List<Trip> trips, double[] ends, boolean withDoors, int limit) {
+        int requests = 0;
+        boolean isNew = false;
+        boolean isNewBetweenStops = false;
+        try {
+            for (Trip trip : trips) {
+                for (Trip.Leg leg : trip.legs) {
+                    if (DoorWalks.isWaiting() || requests >= limit) {
+                        return isNew;
+                    }
+                    if (!leg.walk || leg.fromStop < 0 && leg.toStop < 0) {
+                        continue;
+                    }
+                    if (leg.fromStop < 0 || leg.toStop < 0) {
+                        if (requestDoorPath(timetable, leg, ends, withDoors)) {
+                            requests++;
+                            isNew = true;
+                        }
+                    } else if (isWorthAsking(timetable, leg)) {
+                        requests++;
+                        requestPath(timetable, leg);
+                        isNew = isNewBetweenStops = true;
+                    }
                 }
-                Path path = get(timetable, leg.fromStop, leg.toStop);
-                int day = (int) (System.currentTimeMillis() / 86400000L);
-                if (path != null && day - path.fetchedDay < KEEP_DAYS) {
-                    continue;
-                }
-                if (n++ >= limit) {
-                    break;
-                }
+            }
+        } catch (IOException e) {
+            // The rest are asked for another time.
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            if (isNewBetweenStops) {
                 synchronized (Footpaths.class) {
-                    if (System.currentTimeMillis() < restUntil) {
-                        break;
-                    }
-                }
-                boolean inOrder = timetable.stopCode[leg.fromStop] <= timetable.stopCode[leg.toStop];
-                int lower = inOrder ? leg.fromStop : leg.toStop;
-                int higher = inOrder ? leg.toStop : leg.fromStop;
-                try {
-                    long wait;
-                    synchronized (Footpaths.class) {
-                        wait = lastRequestAt + requestGapMillis - System.currentTimeMillis();
-                        lastRequestAt = Math.max(System.currentTimeMillis(), lastRequestAt + requestGapMillis);
-                    }
-                    if (wait > 0) {
-                        Thread.sleep(wait);
-                    }
-                    byte[] response;
-                    try {
-                        response = Http.get(
-                                routerUrl
-                                        + String.format(
-                                                Locale.US,
-                                                "%.6f,%.6f;%.6f,%.6f",
-                                                timetable.stopLon[lower] / 1e6,
-                                                timetable.stopLat[lower] / 1e6,
-                                                timetable.stopLon[higher] / 1e6,
-                                                timetable.stopLat[higher] / 1e6)
-                                        + "?overview=full&geometries=polyline&steps=false&alternatives=false",
-                                "application/json",
-                                10000,
-                                1 << 19);
-                    } catch (Http.HttpError e) {
-                        if (e.code != 400) {
-                            throw e;
-                        }
-                        // How the server reports that there is no route.
-                        response = null;
-                    } finally {
-                        synchronized (Footpaths.class) {
-                            lastRequestAt = Math.max(lastRequestAt, System.currentTimeMillis());
-                        }
-                    }
-                    path = response == null ? null : parse(response, straightMetres(timetable, lower, higher));
-                    synchronized (Footpaths.class) {
-                        failures = 0;
-                    }
-                    if (path == null) {
-                        path = new Path();
-                        path.metres = -1;
-                        path.points = new int[0];
-                    }
-                    path.fetchedDay = day;
-                    synchronized (Footpaths.class) {
-                        if (PATHS.size() >= MAX_KEPT) {
-                            long oldest = 0;
-                            int oldestDay = Integer.MAX_VALUE;
-                            for (Map.Entry<Long, Path> entry : PATHS.entrySet()) {
-                                if (entry.getValue().fetchedDay < oldestDay) {
-                                    oldestDay = entry.getValue().fetchedDay;
-                                    oldest = entry.getKey();
-                                }
-                            }
-                            PATHS.remove(oldest);
-                        }
-                        PATHS.put(key(timetable.stopCode[lower], timetable.stopCode[higher]), path);
-                    }
-                    any = true;
-                } catch (IOException e) {
-                    int code = e instanceof Http.HttpError ? ((Http.HttpError) e).code : 0;
-                    synchronized (Footpaths.class) {
-                        failures++;
-                        // Rate limited or failing: back off for longer.
-                        if (code == 429 || code == 403 || failures >= 2) {
-                            restUntil = System.currentTimeMillis()
-                                    + Math.max(
-                                            e instanceof Http.HttpError ? ((Http.HttpError) e).retryAfter * 1000L : 0,
-                                            900000L * Math.min(8, failures));
-                        }
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
+                    save();
                 }
             }
         }
-        if (any) {
-            synchronized (Footpaths.class) {
-                save();
+        return isNew;
+    }
+
+    private static boolean isWorthAsking(Timetable timetable, Trip.Leg leg) {
+        if (timetable.stopCode[leg.fromStop] == timetable.stopCode[leg.toStop]
+                || straightMetres(timetable, leg.fromStop, leg.toStop) < MIN_METRES) {
+            return false;
+        }
+        Path path = get(timetable, leg.fromStop, leg.toStop);
+        return path == null || today() - path.fetchedDay >= KEEP_DAYS;
+    }
+
+    private static int today() {
+        return (int) (System.currentTimeMillis() / 86400000L);
+    }
+
+    private static void requestPath(Timetable timetable, Trip.Leg leg) throws IOException, InterruptedException {
+        boolean inOrder = timetable.stopCode[leg.fromStop] <= timetable.stopCode[leg.toStop];
+        int lower = inOrder ? leg.fromStop : leg.toStop;
+        int higher = inOrder ? leg.toStop : leg.fromStop;
+        Path path = ask(placeOf(timetable, lower), placeOf(timetable, higher));
+        synchronized (Footpaths.class) {
+            if (PATHS.size() >= MAX_KEPT) {
+                long oldest = 0;
+                int oldestDay = Integer.MAX_VALUE;
+                for (Map.Entry<Long, Path> entry : PATHS.entrySet()) {
+                    if (entry.getValue().fetchedDay < oldestDay) {
+                        oldestDay = entry.getValue().fetchedDay;
+                        oldest = entry.getKey();
+                    }
+                }
+                PATHS.remove(oldest);
+            }
+            PATHS.put(key(timetable.stopCode[lower], timetable.stopCode[higher]), path);
+        }
+    }
+
+    private static boolean requestDoorPath(Timetable timetable, Trip.Leg leg, double[] ends, boolean withDoors)
+            throws IOException, InterruptedException {
+        int stop = leg.fromStop < 0 ? leg.toStop : leg.fromStop;
+        double[] door = doorOf(leg, ends);
+        double[] stopPlace = placeOf(timetable, stop);
+        String key = doorKey(timetable, leg, ends);
+        DoorWalks walks = DoorWalks.around(door);
+        boolean isLengthKnown = walks != null && walks.metresTo(timetable.stopCode[stop]) != DoorWalks.UNKNOWN;
+        synchronized (Footpaths.class) {
+            if (DOOR_PATHS.containsKey(key)
+                    || isLengthKnown && !withDoors
+                    || RideGuide.metresBetween(door, stopPlace) < MIN_METRES) {
+                return false;
             }
         }
-        return any;
+        Path path = ask(door, stopPlace);
+        synchronized (Footpaths.class) {
+            if (DOOR_PATHS.size() >= MOST_DOOR_PATHS) {
+                DOOR_PATHS.remove(DOOR_PATHS.keySet().iterator().next());
+            }
+            DOOR_PATHS.put(key, path);
+        }
+        if (path.metres > 0 && !isLengthKnown) {
+            DoorWalks.learn(door[0], door[1], timetable.stopCode[stop], path.metres);
+        }
+        return true;
+    }
+
+    private static double[] doorOf(Trip.Leg leg, double[] ends) {
+        return leg.fromStop < 0 ? new double[] {ends[0], ends[1]} : new double[] {ends[2], ends[3]};
+    }
+
+    private static double[] placeOf(Timetable timetable, int stop) {
+        return new double[] {timetable.stopLat[stop] / 1e6, timetable.stopLon[stop] / 1e6};
+    }
+
+    private static String doorKey(Timetable timetable, Trip.Leg leg, double[] ends) {
+        double[] door = doorOf(leg, ends);
+        int stop = leg.fromStop < 0 ? leg.toStop : leg.fromStop;
+        return String.format(Locale.US, "%.4f,%.4f,%d", door[0], door[1], timetable.stopCode[stop]);
+    }
+
+    /** Returns a path with no length if there is no way. */
+    private static Path ask(double[] from, double[] to) throws IOException, InterruptedException {
+        String request = String.format(
+                Locale.US,
+                "route/v1/foot/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=polyline&steps=false&alternatives=false",
+                from[1],
+                from[0],
+                to[1],
+                to[0]);
+        Path path = null;
+        try {
+            path = parse(WalkServer.ask(request), RideGuide.metresBetween(from, to));
+        } catch (Http.HttpError e) {
+            // This is how the server says that there is no route.
+            if (e.code != 400) {
+                throw e;
+            }
+        }
+        if (path == null) {
+            path = new Path();
+            path.metres = -1;
+            path.points = new int[0];
+        }
+        path.fetchedDay = today();
+        return path;
     }
 
     /** Returns null if there is no path, or if it starts or ends too far from the stops. */
@@ -385,15 +436,67 @@ final class Footpaths {
     }
 
     /** Updates the walks on an already planned trip with their real length. */
-    static void applyToTrip(Timetable timetable, Planner.Options options, Trip trip) {
-        for (int i = 0; i < trip.legs.size(); i++) {
-            Trip.Leg leg = trip.legs.get(i);
-            Path path = leg.walk ? get(timetable, leg.fromStop, leg.toStop) : null;
-            if (path == null || path.metres < 0) {
+    static void applyToTrip(Timetable timetable, Planner.Options options, Trip trip, double[] ends) {
+        for (Trip.Leg leg : trip.legs) {
+            int metres = leg.walk ? metresOf(timetable, leg, ends) : DoorWalks.UNKNOWN;
+            if (metres < 0) {
                 continue;
             }
-            leg.metres = path.metres;
-            leg.to = leg.from + (long) (path.metres / options.speed);
+            long seconds = (long) (metres / options.speed);
+            leg.metres = metres;
+            if (leg.fromStop < 0 && leg.toStop >= 0) {
+                // The bus sets when to leave.
+                leg.from = leg.to - seconds;
+            } else {
+                leg.to = leg.from + seconds;
+            }
         }
+    }
+
+    /** The real length of a walk, or a negative number if it isn't known. */
+    private static int metresOf(Timetable timetable, Trip.Leg leg, double[] ends) {
+        if (leg.fromStop >= 0 && leg.toStop >= 0) {
+            Path path = get(timetable, leg.fromStop, leg.toStop);
+            return path == null ? DoorWalks.UNKNOWN : path.metres;
+        }
+        if (ends == null) {
+            return DoorWalks.UNKNOWN;
+        }
+        if (leg.fromStop < 0 && leg.toStop < 0) {
+            return DoorWalks.metresBetween(
+                    DoorWalks.known(),
+                    Timetable.toX(ends[1]),
+                    Timetable.toY(ends[0]),
+                    Timetable.toX(ends[3]),
+                    Timetable.toY(ends[2]));
+        }
+        DoorWalks door = DoorWalks.around(doorOf(leg, ends));
+        return door == null
+                ? DoorWalks.UNKNOWN
+                : door.metresTo(timetable.stopCode[leg.fromStop < 0 ? leg.toStop : leg.fromStop]);
+    }
+
+    /** Whether the real length of this walk is known, and it isn't the one the trip was planned with. */
+    static boolean isOutdated(Timetable timetable, Trip.Leg leg, double[] ends) {
+        int metres = leg.walk ? metresOf(timetable, leg, ends) : DoorWalks.UNKNOWN;
+        return metres >= 0 && Math.abs(metres - leg.metres) > MIN_METRES;
+    }
+
+    /** Whether the length of this walk is only a guess from the straight line. Very short walks don't count. */
+    static boolean isGuess(Timetable timetable, Trip.Leg leg, double[] ends) {
+        if (!leg.walk || leg.metres < SHORT_WALK) {
+            return false;
+        }
+        int metres = metresOf(timetable, leg, ends);
+        return metres < 0 || Math.abs(metres - leg.metres) > SHORT_WALK;
+    }
+
+    static boolean hasGuess(Timetable timetable, Trip trip, double[] ends) {
+        for (Trip.Leg leg : trip.legs) {
+            if (isGuess(timetable, leg, ends)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

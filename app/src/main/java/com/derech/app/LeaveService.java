@@ -121,6 +121,7 @@ public class LeaveService extends Service {
         }
         Trip.Leg leg = saved.trip.legs.get(firstRide);
         long walk = firstRide == 0 ? 0 : saved.trip.legs.get(0).seconds();
+        boolean isGuess = firstRide > 0 && Footpaths.isGuess(timetable, saved.trip.legs.get(0), saved.ends);
         LegTracker.LegTimes times = LegTracker.timesNow(timetable, leg, live, etas);
         String num = Names.lineName(timetable, timetable.routeOf(leg.line));
         String at = Names.stopWithCode(timetable, leg.fromStop);
@@ -146,13 +147,15 @@ public class LeaveService extends Service {
                     ? "Leave now for the " + num + ", you're running late"
                     : "Time to leave for the " + num;
             advice.text = state
-                    + (walk >= 60 ? ". " + Names.formatMinutes(walk) + " walk" : "")
+                    + (walk >= 60 ? ". " + Names.formatMinutes(walk) + " walk" + (isGuess ? ", a guess" : "") : "")
                     + (doubt != null ? ". " + doubt.text : "");
             advice.vibrate = advice.finished = true;
             return advice;
         }
         advice.title = "Leave at " + IsraelTime.formatTime(advice.leaveAt) + " for the " + num;
-        advice.text = state + (doubt != null && doubt.isStrong() ? ". " + doubt.text : "");
+        advice.text = state
+                + (isGuess ? ". " + RideGuide.GUESSED_WALK : "")
+                + (doubt != null && doubt.isStrong() ? ". " + doubt.text : "");
         advice.checkAgainAt = Math.max(5, Math.min(30, advice.leaveAt - now - 5));
         if (advice.leaveAt - now > Alarms.WATCH_LEAD_SECONDS + 600) {
             advice.finished = true;
@@ -183,6 +186,14 @@ public class LeaveService extends Service {
                     }
                     Prefs.leaveAlert(this, "");
                     return;
+                }
+                if (saved.ends != null) {
+                    Planner.Options options = Prefs.options(this);
+                    DoorWalks.prepare(
+                            timetable, options.maxWalk, new double[] {saved.ends[0], saved.ends[1]}, new double[] {
+                                saved.ends[2], saved.ends[3]
+                            });
+                    Footpaths.applyToTrip(timetable, options, saved.trip, saved.ends);
                 }
                 AppData.refreshLiveFeed();
                 int firstRide = 0;
