@@ -1,8 +1,8 @@
 {
-  "code": 20,
-  "name": "2.5",
-  "what": "Share an address or a location to Derech and it opens with the route. When your bus comes, a button on the notification opens Moovit to pay.",
-  "size": 485406,
-  "sha256": "1a463f6459929e110fd6362efa9edc020ef98b3b2ca4c0ade026d524d5b7075f",
-  "at": "327c0e7862b2f6eb561e4ff6aba3b7a42a7f2d9a"
+  "code": 21,
+  "name": "2.6",
+  "what": "Real walking times to your first stop and from your last one. A walk that is only a guess now shows ~ and a warning.",
+  "size": 493598,
+  "sha256": "a27de25a2e3937fb06c1a46c6054911b90822f0a180209f77f110b5d3c618fb7",
+  "at": "087e3ae6d277da99a57f5438bfc064465d1da835"
 }
