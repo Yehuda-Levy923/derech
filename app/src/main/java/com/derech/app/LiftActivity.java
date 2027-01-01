@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.location.Location;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
@@ -30,6 +31,9 @@ public class LiftActivity extends BaseActivity {
     // Where the driver sets off when the user gets in later.
     private static Prefs.Place driverStart;
     private static boolean joinsLater;
+    // Whether the driver sets off when it suits the user. Otherwise now, if the time is 0, or later.
+    private static boolean isDriverFlexible = true;
+    private static long driverLeavesAt;
     private static Prefs.Place lastFrom;
     private static Prefs.Place lastTo;
     private static int detour = 1;
@@ -37,8 +41,6 @@ public class LiftActivity extends BaseActivity {
     private Prefs.Place ownFrom;
     private Prefs.Place ownTo;
     private double[] resolvedOrigin;
-    private long canLeaveAt;
-    // When they leave together, or when the driver does.
     private long departAt;
     private boolean ownArriveBy;
     private boolean leaveNow;
@@ -55,7 +57,10 @@ public class LiftActivity extends BaseActivity {
         final List<Trip> buses = new ArrayList<>();
 
         boolean isJoining;
+        boolean isArriveBy;
         long soonestArrival;
+        /** The bus, if it is as good as the rides that were found. */
+        Trip bestAlone;
     }
 
     @Override
@@ -70,16 +75,13 @@ public class LiftActivity extends BaseActivity {
             finish();
             return;
         }
-        canLeaveAt = ownArriveBy || leaveNow ? 0 : departAt;
         if (lastFrom == null || !lastFrom.same(ownFrom) || !lastTo.same(ownTo)) {
             joinsLater = false;
             driverStart = null;
+            isDriverFlexible = true;
         }
         lastFrom = ownFrom;
         lastTo = ownTo;
-        if (joinsLater) {
-            forgetArriveBy();
-        }
         Ui.Page screen = ui.screen(this, "Getting a ride");
         page = ui.column();
         screen.list.addView(page);
@@ -98,14 +100,16 @@ public class LiftActivity extends BaseActivity {
         driver = null;
         driverStart = null;
         joinsLater = false;
+        isDriverFlexible = true;
     }
 
-    /** The driver's own time can't be worked out from when the user wants to arrive. */
-    private void forgetArriveBy() {
-        if (ownArriveBy) {
-            ownArriveBy = false;
-            leaveNow = true;
-        }
+    /** When the driver's time is fixed, the user's own only says from when on they can leave. */
+    private boolean hasFixedDriver() {
+        return joinsLater && !isDriverFlexible;
+    }
+
+    private long canLeaveAt() {
+        return ownArriveBy || leaveNow ? AppData.now() : Math.max(AppData.now(), departAt);
     }
 
     private void searchOrRender() {
@@ -133,16 +137,13 @@ public class LiftActivity extends BaseActivity {
                     0));
         }
         String start = ownFrom.isCurrentLocation ? "where you are" : ownFrom.name;
-        if (joinsLater && canLeaveAt > AppData.now()) {
-            start += " at " + dayAndTime(canLeaveAt) + " or later";
+        if (hasFixedDriver() && canLeaveAt() > AppData.now()) {
+            start += " at " + dayAndTime(canLeaveAt()) + " or later";
         }
         page.addView(ui.pad(ui.small("From " + start + " to " + ownTo.name), 16, 12, 16, 8));
         page.addView(
                 ui.segmented(new String[] {"I start with them", "I get on later"}, joinsLater ? 1 : 0, choice -> {
                     joinsLater = choice == 1;
-                    if (joinsLater) {
-                        forgetArriveBy();
-                    }
                     searchOrRender();
                     if (joinsLater && driverStart == null) {
                         askDriverPlace(DRIVER_START);
@@ -193,12 +194,31 @@ public class LiftActivity extends BaseActivity {
     private void addTimes() {
         if (joinsLater) {
             page.addView(ui.pad(ui.small("When does the driver set off?"), 16, 0, 16, 6));
+            boolean isNow = driverLeavesAt == 0;
+            page.addView(
+                    ui.segmented(
+                            new String[] {"To meet me", "Now", "At a time"},
+                            isDriverFlexible ? 0 : isNow ? 1 : 2,
+                            choice -> {
+                                if (choice == 2) {
+                                    pickDriverTime();
+                                } else {
+                                    isDriverFlexible = choice == 0;
+                                    driverLeavesAt = 0;
+                                    searchOrRender();
+                                }
+                            }),
+                    ui.fillWidth(16, 0, 16, isDriverFlexible || isNow ? 12 : 2));
+            if (!isDriverFlexible && !isNow) {
+                addTimeButton(driverLeavesAt, view -> pickDriverTime());
+            }
+        }
+        if (hasFixedDriver()) {
+            return;
         }
         page.addView(
                 ui.segmented(
-                        joinsLater
-                                ? new String[] {"Now", "At a time"}
-                                : new String[] {"Leave now", "Leave at", "Arrive by"},
+                        new String[] {"Leave now", "Leave at", "Arrive by"},
                         ownArriveBy ? 2 : leaveNow ? 0 : 1,
                         choice -> {
                             if (choice == 0) {
@@ -211,21 +231,33 @@ public class LiftActivity extends BaseActivity {
                         }),
                 ui.fillWidth(16, 0, 16, leaveNow ? 12 : 2));
         if (!leaveNow) {
-            page.addView(
-                    ui.secondaryButton(
-                            IsraelTime.formatDayAndTime(departAt, AppData.now()) + "  ▾",
-                            view -> openTimeSheet(ownArriveBy)),
-                    ui.fillWidth(16, 0, 16, 12));
+            addTimeButton(departAt, view -> openTimeSheet(ownArriveBy));
         }
     }
 
+    private void addTimeButton(long at, View.OnClickListener onTap) {
+        page.addView(
+                ui.secondaryButton(IsraelTime.formatDayAndTime(at, AppData.now()) + "  ▾", onTap),
+                ui.fillWidth(16, 0, 16, 12));
+    }
+
     private String nothingFound() {
-        if (results.isJoining) {
+        if (results.bestAlone != null) {
+            return "The bus alone is as good: "
+                    + (results.isArriveBy
+                            ? "you'd leave by " + dayAndTime(results.bestAlone.departure())
+                            : "leaving at " + dayAndTime(results.bestAlone.departure()) + " you'd arrive at "
+                                    + IsraelTime.formatTime(results.bestAlone.arrival()))
+                    + ".";
+        }
+        if (results.isJoining && !results.isArriveBy) {
             Trip bus = results.buses.get(0);
-            return "You can't get to that drive before the car passes."
+            return (isDriverFlexible
+                            ? "No place to meet on that drive."
+                            : "You can't get to that drive before the car passes.")
                     + (bus == null ? "" : " By bus alone you'd arrive at " + dayAndTime(bus.arrival()) + ".");
         }
-        if (!ownArriveBy) {
+        if (!results.isArriveBy) {
             return "No way found from anywhere on that drive.";
         }
         return "You can't be there by "
@@ -240,8 +272,8 @@ public class LiftActivity extends BaseActivity {
         Trip bus = results.buses.get(0);
         String alone;
         if (bus == null) {
-            alone = ownArriveBy ? "By bus alone you can't make it." : "By bus alone there is no way.";
-        } else if (ownArriveBy) {
+            alone = results.isArriveBy ? "By bus alone you can't make it." : "By bus alone there is no way.";
+        } else if (results.isArriveBy) {
             alone = "By bus alone you'd leave by " + IsraelTime.formatTime(bus.departure()) + ".";
         } else {
             alone = (results.isJoining
@@ -267,8 +299,10 @@ public class LiftActivity extends BaseActivity {
         page.addView(ui.pad(
                 ui.small(
                         results.isJoining
-                                ? "Driving times are estimates without traffic. Agree on the place with the driver,"
-                                        + " and be there 5 to 15 min early."
+                                ? "Driving times are estimates without traffic. Agree on the place with the driver"
+                                        + (isDriverFlexible
+                                                ? ". The car may come a few minutes after you."
+                                                : ", and be there 5 to 15 min early.")
                                 : "Driving times don't include traffic, so 5 to 15 min are added before the bus."),
                 16,
                 12,
@@ -276,22 +310,28 @@ public class LiftActivity extends BaseActivity {
                 0));
     }
 
+    /** How many seconds the ride saves. */
+    private static long gain(LiftPlanner.Lift lift, Trip bus, boolean isArriveBy) {
+        return isArriveBy ? lift.leaveAt - bus.departure() : bus.arrival() - lift.arrive();
+    }
+
     private void addSummary(LinearLayout card, LiftPlanner.Lift lift, Trip bus, boolean isBest) {
         card.addView(ui.text(
-                ownArriveBy ? "Leave by " + dayAndTime(lift.leaveAt) : "Arrive " + dayAndTime(lift.arrive()),
+                results.isArriveBy ? "Leave by " + dayAndTime(lift.leaveAt) : "Arrive " + dayAndTime(lift.arrive()),
                 isBest ? 30 : 22,
                 ui.INK,
                 Ui.BOLD));
         if (bus == null) {
             return;
         }
-        long gain = ownArriveBy ? lift.leaveAt - bus.departure() : bus.arrival() - lift.arrive();
+        long gain = gain(lift, bus, results.isArriveBy);
         card.addView(ui.text(
                 gain >= 60
-                        ? Names.formatMinutes(gain) + (ownArriveBy ? " later" : " sooner") + " than by bus"
+                        ? Names.formatMinutes(gain) + (results.isArriveBy ? " later" : " sooner") + " than by bus"
                         : gain > -60
                                 ? "The same as by bus"
-                                : Names.formatMinutes(-gain) + (ownArriveBy ? " earlier" : " later") + " than by bus",
+                                : Names.formatMinutes(-gain) + (results.isArriveBy ? " earlier" : " later")
+                                        + " than by bus",
                 16,
                 gain >= 60 ? ui.LIVE : gain <= -60 && results.isJoining ? ui.WARN : ui.MUTED,
                 Ui.MEDIUM));
@@ -308,7 +348,8 @@ public class LiftActivity extends BaseActivity {
                         Ui.MEDIUM),
                 ui.fillWidth(0, 6, 0, 0));
         card.addView(
-                ui.small(inTheCar(lift) + (ownArriveBy ? ", arrive " + IsraelTime.formatTime(lift.arrive()) : "")),
+                ui.small(inTheCar(lift)
+                        + (results.isArriveBy ? ", arrive " + IsraelTime.formatTime(lift.arrive()) : "")),
                 ui.fillWidth(0, 2, 0, 0));
         if (lift.trip == null) {
             return;
@@ -343,12 +384,22 @@ public class LiftActivity extends BaseActivity {
                 18,
                 ui.ACCENT,
                 Ui.MEDIUM));
-        if (lift.before == null) {
+        if (isDriverFlexible) {
+            in.addView(ui.body("Leave at "
+                    + dayAndTime(lift.leaveAt)
+                    + (lift.before == null ? "" : ", you're there at " + IsraelTime.formatTime(lift.meetBy))));
+            in.addView(ui.text("The driver sets off at " + dayAndTime(lift.driverLeaves), 16, ui.INK, Ui.MEDIUM));
+            if (lift.carAt - lift.meetBy >= 60) {
+                in.addView(ui.small("The car is there around " + IsraelTime.formatTime(lift.carAt)));
+            }
+        } else if (lift.before == null) {
             in.addView(ui.small("The car should be there around " + dayAndTime(lift.carAt)));
         } else {
             in.addView(ui.body(
                     "Leave at " + dayAndTime(lift.leaveAt) + ", be there by " + IsraelTime.formatTime(lift.meetBy)));
             in.addView(ui.small("The car should pass around " + IsraelTime.formatTime(lift.carAt)));
+        }
+        if (lift.before != null) {
             addFirstRide(in, lift.before);
             ui.tappable(
                     in,
@@ -457,11 +508,19 @@ public class LiftActivity extends BaseActivity {
     private void openTimeSheet(boolean arrive) {
         long at =
                 !leaveNow ? departAt : arrive ? (AppData.now() + 7200) / 900 * 900 : (AppData.now() + 1800) / 300 * 300;
-        String title = arrive ? "Arrive by" : joinsLater ? "The driver sets off" : "Leave at";
-        timeSheet = BottomSheet.pickTime(this, title, at, chosen -> {
+        timeSheet = BottomSheet.pickTime(this, arrive ? "Arrive by" : "Leave at", at, chosen -> {
             ownArriveBy = arrive;
             leaveNow = false;
             departAt = chosen;
+            searchOrRender();
+        });
+    }
+
+    private void pickDriverTime() {
+        long at = driverLeavesAt > AppData.now() ? driverLeavesAt : (AppData.now() + 1800) / 300 * 300;
+        timeSheet = BottomSheet.pickTime(this, "The driver sets off", at, chosen -> {
+            isDriverFlexible = false;
+            driverLeavesAt = chosen;
             searchOrRender();
         });
     }
@@ -501,15 +560,17 @@ public class LiftActivity extends BaseActivity {
         boolean isJoining = !LiftPlanner.startsTogether(resolvedOrigin, driverFrom);
         Planner.Options settings = Prefs.options(this);
         int extra = DETOUR_SECONDS[detour];
-        boolean by = ownArriveBy;
+        boolean isFlexible = isDriverFlexible;
+        boolean by = ownArriveBy && !hasFixedDriver();
         long now = AppData.now();
-        long time = departAt;
-        long earliest = isJoining ? LiftPlanner.earliestStart(Math.max(now, canLeaveAt), time) : time;
+        long time = hasFixedDriver() ? Math.max(now, driverLeavesAt) : departAt;
+        long earliest = isJoining && !isFlexible ? LiftPlanner.earliestStart(canLeaveAt(), time) : time;
         loading = true;
         results = null;
         render();
         Results found = new Results();
         found.isJoining = isJoining;
+        found.isArriveBy = by;
         runInBackground(
                 () -> {
                     DoorWalks.prepare(timetable, settings.maxWalk, resolvedOrigin, goal);
@@ -517,22 +578,37 @@ public class LiftActivity extends BaseActivity {
                     Planner planner = Planner.withUsualDelays(timetable, settings, live, earliest);
                     LiftPlanner lifts =
                             new LiftPlanner(timetable, planner, resolvedOrigin, driverFrom, driverGoal, goal, extra);
-                    found.lifts = isJoining ? lifts.joining(time, earliest) : lifts.startingTogether(time, by, now);
-                    Trip bus = null;
-                    for (int i = 0; i < Math.max(1, found.lifts.size()); i++) {
-                        if (i == 0 || isJoining) {
-                            long leave = isJoining && !found.lifts.isEmpty() ? found.lifts.get(i).leaveAt : time;
-                            bus = byBus(planner, goal, isJoining ? Math.max(leave, earliest) : time, by, now);
+                    found.lifts = !isJoining
+                            ? lifts.startingTogether(time, by, now)
+                            : !isFlexible
+                                    ? lifts.joining(time, earliest)
+                                    : by ? lifts.meetingToArriveBy(time, now) : lifts.meeting(time, now);
+                    List<LiftPlanner.Lift> possible = found.lifts;
+                    found.lifts = new ArrayList<>();
+                    Trip alone =
+                            by || !isJoining || possible.isEmpty() ? byBus(planner, goal, earliest, by, now) : null;
+                    for (LiftPlanner.Lift lift : possible) {
+                        Trip bus = alone != null || by || !isJoining
+                                ? alone
+                                : byBus(planner, goal, lift.leaveAt, false, now);
+                        if (isJoining && !lift.isWorthwhile() && bus != null && gain(lift, bus, by) < 60) {
+                            found.bestAlone = found.bestAlone == null ? bus : found.bestAlone;
+                            continue;
                         }
+                        found.lifts.add(lift);
                         found.buses.add(bus);
                     }
-                    if (by && found.lifts.isEmpty()) {
+                    if (found.lifts.isEmpty()) {
+                        found.buses.add(found.bestAlone != null ? found.bestAlone : alone);
+                    }
+                    if (by && found.lifts.isEmpty() && found.bestAlone == null) {
                         Planner soonest = Planner.withUsualDelays(timetable, settings, AppData.freshLiveFeed(), now);
-                        List<LiftPlanner.Lift> leavingNow = new LiftPlanner(
-                                        timetable, soonest, resolvedOrigin, null, driverGoal, goal, extra)
-                                .startingTogether(now, false, now);
+                        LiftPlanner leavingNow = new LiftPlanner(
+                                timetable, soonest, resolvedOrigin, driverFrom, driverGoal, goal, extra);
+                        List<LiftPlanner.Lift> others =
+                                isJoining ? leavingNow.meeting(now, now) : leavingNow.startingTogether(now, false, now);
                         found.soonestArrival =
-                                leavingNow.isEmpty() ? 0 : leavingNow.get(0).arrive();
+                                others.isEmpty() ? 0 : others.get(0).arrive();
                     }
                 },
                 () -> {

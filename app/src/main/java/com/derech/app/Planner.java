@@ -2691,6 +2691,21 @@ final class Planner {
         return times;
     }
 
+    /** Finds the latest time to be at each stop so as to reach a point by a time, or 0 if before {@code from}. */
+    long[] latestTimes(double lat, double lon, long by, long from) {
+        backward = true;
+        Arrays.fill(egressSeconds, -1);
+        remaining = new int[timetable.stopCount()];
+        search(Timetable.toX(lon), Timetable.toY(lat), -toPlannerTime(by), 1 - toPlannerTime(from), 99);
+        backward = false;
+        long[] times = new long[remaining.length];
+        for (int stop = 0; stop < times.length; stop++) {
+            int reached = Math.min(bestRide[stop], bestWalk[stop]);
+            times[stop] = reached < INFINITY ? baseMidnight - reached : 0;
+        }
+        return times;
+    }
+
     /**
      * Finds the trip from a point to one of several stops that leaves as late as possible, where each
      * ride counts for some time. Returns null if none of them can be reached.

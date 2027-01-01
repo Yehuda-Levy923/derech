@@ -95,4 +95,55 @@ public class LiftPlannerTest {
         LiftPlanner.Lift lift = joining(timetable, WEST, ROAD_END, 900).get(0);
         assertEquals(600, lift.detourSeconds, 60);
     }
+
+    private static LiftPlanner meeting(Timetable timetable, double[] from, double[] to) {
+        Planner planner = new Planner(timetable, new Planner.Options(), null, at("07:00"));
+        return new LiftPlanner(timetable, planner, from, ROAD_START, ROAD_END, to, 60);
+    }
+
+    @Test
+    public void theDriverComesWhenTheUserArrives() throws IOException {
+        Timetable timetable = feed.line("feeder", "daily", new int[] {8, 2}, 10, "07:20", "07:40")
+                .build();
+
+        LiftPlanner.Lift lift = meeting(timetable, WEST, ROAD_END)
+                .meeting(at("07:00"), at("07:00"))
+                .get(0);
+
+        assertEquals(2, timetable.stopCode[lift.meetAt]);
+        assertEquals(at("07:30"), lift.meetBy, 30);
+        assertEquals(lift.meetBy, lift.carAt);
+        assertEquals(at("07:20"), lift.driverLeaves, 30);
+        assertNull("stays in the car to the end", lift.trip);
+    }
+
+    @Test
+    public void theDriverNeverSetsOffInThePast() throws IOException {
+        Timetable timetable =
+                feed.line("feeder", "daily", new int[] {8, 2}, 10, "07:20").build();
+
+        LiftPlanner.Lift lift = meeting(timetable, WEST, ROAD_END)
+                .meeting(at("07:15"), at("07:25"))
+                .get(0);
+
+        assertEquals(at("07:25"), lift.driverLeaves);
+        assertEquals("the user waits for the car", at("07:35"), lift.carAt, 30);
+        assertEquals(at("07:30"), lift.meetBy, 30);
+    }
+
+    @Test
+    public void leavesAsLateAsPossibleToArriveByATime() throws IOException {
+        Timetable timetable = feed.line("feeder", "daily", new int[] {8, 2}, 10, "07:20", "07:40", "08:00", "08:20")
+                .line("onward", "daily", new int[] {3, 9}, 10, "08:22", "08:40")
+                .build();
+
+        LiftPlanner.Lift lift = meeting(timetable, WEST, EAST)
+                .meetingToArriveBy(at("09:00"), at("07:00"))
+                .get(0);
+
+        assertEquals(at("08:00"), lift.leaveAt, 30);
+        assertEquals(at("08:00"), lift.driverLeaves, 30);
+        assertEquals(at("08:50"), lift.arrive(), 30);
+        assertEquals(3, timetable.stopCode[lift.stop]);
+    }
 }
