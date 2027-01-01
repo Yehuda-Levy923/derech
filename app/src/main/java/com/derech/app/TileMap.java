@@ -110,11 +110,13 @@ final class TileMap extends View {
         double lat;
         double lon;
         String text;
+        boolean isWalk;
 
-        Label(double lat, double lon, String text) {
+        Label(double lat, double lon, String text, boolean isWalk) {
             this.lat = lat;
             this.lon = lon;
             this.text = text;
+            this.isWalk = isWalk;
         }
     }
 
@@ -674,7 +676,8 @@ final class TileMap extends View {
         for (Label label : labels) {
             float x = screenX(label.lon);
             float y = screenY(label.lat);
-            float boxWidth = text.measureText(label.text) + 27 * density;
+            float textStart = (label.isWalk ? 21 : 6) * density;
+            float boxWidth = text.measureText(label.text) + textStart + 6 * density;
             float boxHeight = 24 * density;
             if (x < 0 || y < 0 || x > width || y > height) {
                 continue;
@@ -731,10 +734,12 @@ final class TileMap extends View {
                     (int) (placed.top + 3 * density),
                     (int) (placed.left + 21 * density),
                     (int) (placed.bottom - 3 * density));
-            man.draw(canvas);
+            if (label.isWalk) {
+                man.draw(canvas);
+            }
             text.setColor(ui.INK);
             text.setTextAlign(Paint.Align.LEFT);
-            canvas.drawText(label.text, placed.left + 21 * density, placed.centerY() + 4.6f * density, text);
+            canvas.drawText(label.text, placed.left + textStart, placed.centerY() + 4.6f * density, text);
             text.setTextAlign(Paint.Align.CENTER);
             shownLabels++;
         }

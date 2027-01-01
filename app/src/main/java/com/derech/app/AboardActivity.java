@@ -22,7 +22,12 @@ import java.util.Set;
 /** Plans a trip that starts on a bus the user is already riding. */
 public class AboardActivity extends BaseActivity {
     static Prefs.Place presetDestination;
+    /** Set on the intent to only ask which bus it is, which is left in {@link #picked}. */
+    static final String PICK = "pick";
 
+    static RunFinder.Run picked;
+
+    private boolean isPicking;
     private Prefs.Place destination;
     private EditText lineInput;
     private PlaceFinder placeFinder;
@@ -42,7 +47,8 @@ public class AboardActivity extends BaseActivity {
 
     @Override
     void onTimetableReady(Bundle state) {
-        destination = presetDestination;
+        isPicking = getIntent().getBooleanExtra(PICK, false);
+        destination = isPicking ? null : presetDestination;
         Ui.Page screen = ui.screen(this, "I'm on a bus");
         lineInput = ui.editText("Number, or pick it below", 20);
         placeFinder = new PlaceFinder(this, ui, this, "Place, address or stop", false, new PlaceFinder.Listener() {
@@ -206,7 +212,7 @@ public class AboardActivity extends BaseActivity {
 
     private void renderInputs() {
         inputs.removeAllViews();
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < (isPicking ? 1 : 2); i++) {
             LinearLayout column = ui.column();
             column.setBackgroundColor(ui.SURFACE);
             column.addView(ui.pad(ui.text(i == 0 ? "I'm on bus" : "Get me to", 14, ui.MUTED, Ui.MEDIUM), 14, 8, 14, 0));
@@ -407,6 +413,12 @@ public class AboardActivity extends BaseActivity {
 
     private void chooseRun(View view, RunFinder.Run run) {
         ui.tappable(view, 0, clicked -> {
+            if (isPicking) {
+                picked = run;
+                setResult(RESULT_OK);
+                finish();
+                return;
+            }
             chosen = run;
             message = null;
             if (destination != null) {

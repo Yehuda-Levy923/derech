@@ -21,9 +21,13 @@ public class LiftActivity extends BaseActivity {
     static double[] origin;
     static long when;
     static boolean arriveBy;
+    /** The bus that the user is on, or null. */
+    static Trip.Leg bus;
 
     private static final int DRIVER_GOAL = 1;
     private static final int DRIVER_START = 2;
+    private static final int BUS = 3;
+    private static final int MOST_FOOTPATH_ROUNDS = 3;
     // Stopping at the side of the road takes a moment even if it's on the way.
     private static final int[] DETOUR_SECONDS = {55, 300, 600, 1200};
 
@@ -38,6 +42,7 @@ public class LiftActivity extends BaseActivity {
     private static Prefs.Place lastTo;
     private static int detour = 1;
 
+    private Trip.Leg ownBus;
     private Prefs.Place ownFrom;
     private Prefs.Place ownTo;
     private double[] resolvedOrigin;
@@ -47,7 +52,9 @@ public class LiftActivity extends BaseActivity {
     private LinearLayout page;
     private Results results;
     private boolean loading;
-    private int generation;
+    private volatile int generation;
+    // How often the walks between stops were asked for since the user last changed something.
+    private int footpathRounds;
 
     BottomSheet.TimeSheet timeSheet;
 
@@ -61,10 +68,16 @@ public class LiftActivity extends BaseActivity {
         long soonestArrival;
         /** The bus, if it is as good as the rides that were found. */
         Trip bestAlone;
+
+        /** Where a tremp could beat the buses of the best one. */
+        List<Tremp.Offer> trempBefore = new ArrayList<>();
+
+        List<Tremp.Offer> trempAfter = new ArrayList<>();
     }
 
     @Override
     void onTimetableReady(Bundle state) {
+        ownBus = bus;
         ownFrom = from;
         ownTo = to;
         resolvedOrigin = origin;
@@ -101,11 +114,16 @@ public class LiftActivity extends BaseActivity {
         driverStart = null;
         joinsLater = false;
         isDriverFlexible = true;
+        bus = null;
+    }
+
+    private boolean isJoiningLater() {
+        return ownBus != null || joinsLater;
     }
 
     /** When the driver's time is fixed, the user's own only says from when on they can leave. */
     private boolean hasFixedDriver() {
-        return joinsLater && !isDriverFlexible;
+        return isJoiningLater() && !isDriverFlexible;
     }
 
     private long canLeaveAt() {
@@ -113,22 +131,48 @@ public class LiftActivity extends BaseActivity {
     }
 
     private void searchOrRender() {
-        if (driver == null || joinsLater && driverStart == null) {
+        if (driver == null || isJoiningLater() && driverStart == null) {
             generation++;
             loading = false;
             results = null;
             render();
         } else {
-            search();
+            footpathRounds = 0;
+            search(false);
         }
+    }
+
+    /** Asks for the real walks between stops, and searches again if that changes any. */
+    private void loadFootpaths(int request, Results found) {
+        if (!Prefs.useFootpaths(this) || footpathRounds >= MOST_FOOTPATH_ROUNDS || found.lifts.isEmpty()) {
+            return;
+        }
+        Timetable timetable = this.timetable;
+        List<Trip> trips = new ArrayList<>();
+        for (LiftPlanner.Lift lift : found.lifts) {
+            trips.add(lift.asTrip(0));
+        }
+        double[] ends = {resolvedOrigin[0], resolvedOrigin[1], ownTo.lat, ownTo.lon};
+        Footpaths.EXECUTOR.execute(() -> {
+            if (request != generation || !Footpaths.requestFor(timetable, trips, ends, false, 8)) {
+                return;
+            }
+            Footpaths.apply(timetable);
+            AppData.onMainThread(() -> {
+                if (request == generation && !isDestroyed()) {
+                    footpathRounds++;
+                    search(true);
+                }
+            });
+        });
     }
 
     private void render() {
         page.removeAllViews();
-        if (driver == null || joinsLater && driverStart == null) {
+        if (driver == null || isJoiningLater() && driverStart == null) {
             page.addView(ui.pad(
                     ui.body(
-                            joinsLater
+                            isJoiningLater()
                                     ? "Say where the driver starts and ends, to see where to get in and out."
                                     : "Say where the driver is going, to see the best place to get out."),
                     16,
@@ -137,20 +181,18 @@ public class LiftActivity extends BaseActivity {
                     0));
         }
         String start = ownFrom.isCurrentLocation ? "where you are" : ownFrom.name;
-        if (hasFixedDriver() && canLeaveAt() > AppData.now()) {
+        if (ownBus != null) {
+            start = "the bus you're on";
+        } else if (hasFixedDriver() && canLeaveAt() > AppData.now()) {
             start += " at " + dayAndTime(canLeaveAt()) + " or later";
         }
         page.addView(ui.pad(ui.small("From " + start + " to " + ownTo.name), 16, 12, 16, 8));
-        page.addView(
-                ui.segmented(new String[] {"I start with them", "I get on later"}, joinsLater ? 1 : 0, choice -> {
-                    joinsLater = choice == 1;
-                    searchOrRender();
-                    if (joinsLater && driverStart == null) {
-                        askDriverPlace(DRIVER_START);
-                    }
-                }),
-                ui.fillWidth(16, 0, 16, 12));
-        if (joinsLater) {
+        if (ownBus != null) {
+            addBus();
+        } else {
+            addStart();
+        }
+        if (isJoiningLater()) {
             addPlace("The driver starts from", driverStart, DRIVER_START);
         }
         addPlace("The driver is going to", driver, DRIVER_GOAL);
@@ -165,7 +207,7 @@ public class LiftActivity extends BaseActivity {
         if (loading) {
             page.addView(ui.pad(
                     ui.body(
-                            joinsLater
+                            isJoiningLater()
                                     ? "Working out the best places to get in and out…"
                                     : "Working out the best place to get out…"),
                     16,
@@ -177,6 +219,46 @@ public class LiftActivity extends BaseActivity {
         } else if (results != null) {
             addResults();
         }
+    }
+
+    private void addStart() {
+        page.addView(
+                ui.segmented(new String[] {"I start with them", "I get on later"}, joinsLater ? 1 : 0, choice -> {
+                    joinsLater = choice == 1;
+                    searchOrRender();
+                    if (joinsLater && driverStart == null) {
+                        askDriverPlace(DRIVER_START);
+                    }
+                }),
+                ui.fillWidth(16, 0, 16, ownFrom.isCurrentLocation ? 2 : 12));
+        if (ownFrom.isCurrentLocation) {
+            page.addView(ui.secondaryButton("I'm on a bus now", view -> pickBus()), ui.fillWidth(16, 0, 16, 12));
+        }
+    }
+
+    private void pickBus() {
+        startActivityForResult(new Intent(this, AboardActivity.class).putExtra(AboardActivity.PICK, true), BUS);
+    }
+
+    private void addBus() {
+        LinearLayout row = ui.row();
+        row.setMinimumHeight(ui.dp(56));
+        row.setBackgroundColor(ui.SURFACE);
+        ui.pad(row, 14, 6, 0, 6);
+        row.addView(ui.lineBadge(timetable, timetable.routeOf(ownBus.line), 18));
+        row.addView(
+                ui.oneLine(ui.text(
+                        "to " + Names.destination(timetable, timetable.linePattern[ownBus.line]),
+                        17,
+                        ui.INK,
+                        Ui.MEDIUM)),
+                Ui.fillWeight());
+        ((LinearLayout.LayoutParams) row.getChildAt(1).getLayoutParams()).leftMargin = ui.dp(10);
+        row.addView(ui.iconButton("✕", "I'm not on this bus", view -> {
+            ownBus = null;
+            searchOrRender();
+        }));
+        page.addView(row, ui.fillWidth(16, 0, 16, 12));
     }
 
     private void addPlace(String label, Prefs.Place place, int which) {
@@ -192,7 +274,7 @@ public class LiftActivity extends BaseActivity {
     }
 
     private void addTimes() {
-        if (joinsLater) {
+        if (isJoiningLater()) {
             page.addView(ui.pad(ui.small("When does the driver set off?"), 16, 0, 16, 6));
             boolean isNow = driverLeavesAt == 0;
             page.addView(
@@ -213,7 +295,7 @@ public class LiftActivity extends BaseActivity {
                 addTimeButton(driverLeavesAt, view -> pickDriverTime());
             }
         }
-        if (hasFixedDriver()) {
+        if (hasFixedDriver() || ownBus != null) {
             return;
         }
         page.addView(
@@ -242,6 +324,11 @@ public class LiftActivity extends BaseActivity {
     }
 
     private String nothingFound() {
+        if (results.bestAlone != null && ownBus != null) {
+            return "Going on by bus is as good: you'd arrive at "
+                    + IsraelTime.formatTime(results.bestAlone.arrival())
+                    + ".";
+        }
         if (results.bestAlone != null) {
             return "The bus alone is as good: "
                     + (results.isArriveBy
@@ -276,7 +363,7 @@ public class LiftActivity extends BaseActivity {
         } else if (results.isArriveBy) {
             alone = "By bus alone you'd leave by " + IsraelTime.formatTime(bus.departure()) + ".";
         } else {
-            alone = (results.isJoining
+            alone = (results.isJoining && ownBus == null
                             ? "Leaving then by bus alone, you'd arrive at "
                             : "By bus alone you'd arrive at ")
                     + IsraelTime.formatTime(bus.arrival())
@@ -293,8 +380,12 @@ public class LiftActivity extends BaseActivity {
             } else {
                 addTogether(card, lift, i == 0);
             }
+            ui.tappable(card, 0, view -> openLift(lift));
             page.addView(card);
             page.addView(ui.divider());
+            if (i == 0) {
+                addTrempim(lift);
+            }
         }
         page.addView(ui.pad(
                 ui.small(
@@ -325,13 +416,16 @@ public class LiftActivity extends BaseActivity {
             return;
         }
         long gain = gain(lift, bus, results.isArriveBy);
+        String price = Fares.label(this, timetable, lift.asTrip(0));
         card.addView(ui.text(
-                gain >= 60
-                        ? Names.formatMinutes(gain) + (results.isArriveBy ? " later" : " sooner") + " than by bus"
-                        : gain > -60
-                                ? "The same as by bus"
-                                : Names.formatMinutes(-gain) + (results.isArriveBy ? " earlier" : " later")
-                                        + " than by bus",
+                (gain >= 60
+                                ? Names.formatMinutes(gain) + (results.isArriveBy ? " later" : " sooner")
+                                        + " than by bus"
+                                : gain > -60
+                                        ? "The same as by bus"
+                                        : Names.formatMinutes(-gain) + (results.isArriveBy ? " earlier" : " later")
+                                                + " than by bus")
+                        + (price.length() == 0 ? "" : ", " + price),
                 16,
                 gain >= 60 ? ui.LIVE : gain <= -60 && results.isJoining ? ui.WARN : ui.MUTED,
                 Ui.MEDIUM));
@@ -358,7 +452,6 @@ public class LiftActivity extends BaseActivity {
         addChips(chips, lift.trip, endsAfter(lift));
         card.addView(chips, ui.fillWidth(0, 8, 0, 0));
         addFirstRide(card, lift.trip);
-        ui.tappable(card, 0, view -> openAfter(lift));
     }
 
     private void addJoining(LinearLayout card, LiftPlanner.Lift lift, boolean isBest) {
@@ -384,14 +477,26 @@ public class LiftActivity extends BaseActivity {
                 18,
                 ui.ACCENT,
                 Ui.MEDIUM));
+        if (ownBus != null) {
+            addGettingOff(in, lift);
+        }
         if (isDriverFlexible) {
-            in.addView(ui.body("Leave at "
-                    + dayAndTime(lift.leaveAt)
-                    + (lift.before == null ? "" : ", you're there at " + IsraelTime.formatTime(lift.meetBy))));
+            if (ownBus == null) {
+                in.addView(ui.body("Leave at "
+                        + dayAndTime(lift.leaveAt)
+                        + (lift.before == null ? "" : ", you're there at " + IsraelTime.formatTime(lift.meetBy))));
+            }
             in.addView(ui.text("The driver sets off at " + dayAndTime(lift.driverLeaves), 16, ui.INK, Ui.MEDIUM));
             if (lift.carAt - lift.meetBy >= 60) {
                 in.addView(ui.small("The car is there around " + IsraelTime.formatTime(lift.carAt)));
             }
+        } else if (ownBus != null) {
+            in.addView(ui.text(
+                    "Be there by " + IsraelTime.formatTime(lift.meetBy) + ", the car should pass around "
+                            + IsraelTime.formatTime(lift.carAt),
+                    16,
+                    ui.INK,
+                    Ui.MEDIUM));
         } else if (lift.before == null) {
             in.addView(ui.small("The car should be there around " + dayAndTime(lift.carAt)));
         } else {
@@ -399,13 +504,8 @@ public class LiftActivity extends BaseActivity {
                     "Leave at " + dayAndTime(lift.leaveAt) + ", be there by " + IsraelTime.formatTime(lift.meetBy)));
             in.addView(ui.small("The car should pass around " + IsraelTime.formatTime(lift.carAt)));
         }
-        if (lift.before != null) {
+        if (lift.before != null && ownBus == null) {
             addFirstRide(in, lift.before);
-            ui.tappable(
-                    in,
-                    0,
-                    view -> startActivity(TripActivity.intentFor(
-                            this, timetable, lift.before, ownFrom, stopPlace(lift.meetAt), endsBefore(lift))));
         }
         card.addView(in, ui.fillWidth(0, 0, 0, 0));
 
@@ -415,9 +515,50 @@ public class LiftActivity extends BaseActivity {
         out.addView(ui.small(inTheCar(lift)));
         if (lift.trip != null) {
             addFirstRide(out, lift.trip);
-            ui.tappable(out, 0, view -> openAfter(lift));
         }
         card.addView(out, ui.fillWidth(0, 0, 0, 0));
+    }
+
+    /** Where to leave the bus that the user is on, and the next one if there is another before the car. */
+    private void addGettingOff(LinearLayout column, LiftPlanner.Lift lift) {
+        List<Trip.Leg> rides = lift.before.rides();
+        Trip.Leg current = rides.get(0);
+        String line = Names.lineName(timetable, timetable.routeOf(current.line));
+        column.addView(ui.body("Get off the " + line
+                + (current.toStop == lift.meetAt ? " there" : " at " + Names.stopWithCode(timetable, current.toStop))
+                + " at " + IsraelTime.formatTime(current.to)
+                + (rides.size() > 1 || lift.meetBy - current.to >= 60 && isDriverFlexible
+                        ? ", you're there at "
+                                + IsraelTime.formatTime(isDriverFlexible ? lift.meetBy : lift.before.arrival())
+                        : "")));
+        if (rides.size() > 1) {
+            Trip.Leg next = rides.get(1);
+            column.addView(ui.small("Then the " + Names.lineName(timetable, timetable.routeOf(next.line)) + " at "
+                    + IsraelTime.formatTime(next.from) + " from " + Names.stopWithCode(timetable, next.fromStop)));
+        }
+    }
+
+    private void addTrempim(LiftPlanner.Lift lift) {
+        long now = AppData.now();
+        for (int i = 0; i < 2; i++) {
+            boolean isAfter = i == 1;
+            for (Tremp.Offer offer : isAfter ? results.trempAfter : results.trempBefore) {
+                page.addView(
+                        ui.pad(ui.small(isAfter ? "After the ride:" : "On the way to the driver:"), 16, 10, 16, 4));
+                page.addView(
+                        TrempSheet.offerRow(
+                                this,
+                                ui,
+                                timetable,
+                                offer,
+                                isAfter ? lift.trip : lift.before,
+                                isAfter ? endsAfter(lift) : endsBefore(lift),
+                                isAfter ? ownTo.name : Names.stopWithCode(timetable, lift.meetAt),
+                                now,
+                                true),
+                        ui.fillWidth(16, 0, 16, 6));
+            }
+        }
     }
 
     private String getOutAt(LiftPlanner.Lift lift, boolean isBest) {
@@ -494,8 +635,16 @@ public class LiftActivity extends BaseActivity {
         return new double[] {place.lat, place.lon, ownTo.lat, ownTo.lon};
     }
 
-    private void openAfter(LiftPlanner.Lift lift) {
-        startActivity(TripActivity.intentFor(this, timetable, lift.trip, stopPlace(lift.stop), ownTo, endsAfter(lift)));
+    private void openLift(LiftPlanner.Lift lift) {
+        if (!results.isJoining && lift.trip != null && lift.driveSeconds < LiftPlanner.SHORTEST_RIDE) {
+            // Not worth getting in for.
+            startActivity(
+                    TripActivity.intentFor(this, timetable, lift.trip, stopPlace(lift.stop), ownTo, endsAfter(lift)));
+            return;
+        }
+        Trip whole = lift.asTrip(Prefs.options(this).aim);
+        double[] ends = {resolvedOrigin[0], resolvedOrigin[1], ownTo.lat, ownTo.lon};
+        startActivity(TripActivity.intentFor(this, timetable, whole, ownFrom, ownTo, ends));
     }
 
     private static String dayAndTime(long at) {
@@ -527,6 +676,17 @@ public class LiftActivity extends BaseActivity {
 
     @Override
     protected void onActivityResult(int code, int res, Intent intent) {
+        if (code == BUS) {
+            if (res == RESULT_OK && AboardActivity.picked != null && timetable != null && page != null) {
+                ownBus = RunFinder.asTrip(timetable, AboardActivity.picked).legs.get(0);
+                AboardActivity.picked = null;
+                searchOrRender();
+                if (driverStart == null) {
+                    askDriverPlace(DRIVER_START);
+                }
+            }
+            return;
+        }
         if (res != RESULT_OK || PlaceActivity.result == null) {
             return;
         }
@@ -549,35 +709,49 @@ public class LiftActivity extends BaseActivity {
         return location == null ? resolvedOrigin : new double[] {location.getLatitude(), location.getLongitude()};
     }
 
-    private void search() {
+    /** @param isAgain whether to keep showing what was found until then */
+    private void search(boolean isAgain) {
         int request = ++generation;
-        if (leaveNow) {
+        if (leaveNow || ownBus != null) {
             departAt = AppData.now();
         }
         double[] goal = {ownTo.lat, ownTo.lon};
-        double[] driverFrom = joinsLater ? pointOf(driverStart) : null;
+        double[] driverFrom = isJoiningLater() ? pointOf(driverStart) : null;
         double[] driverGoal = pointOf(driver);
-        boolean isJoining = !LiftPlanner.startsTogether(resolvedOrigin, driverFrom);
+        Trip.Leg onBus = ownBus;
+        boolean isJoining = onBus != null || !LiftPlanner.startsTogether(resolvedOrigin, driverFrom);
         Planner.Options settings = Prefs.options(this);
         int extra = DETOUR_SECONDS[detour];
         boolean isFlexible = isDriverFlexible;
-        boolean by = ownArriveBy && !hasFixedDriver();
+        boolean by = ownArriveBy && !hasFixedDriver() && onBus == null;
+        boolean isTrempOn = Prefs.trempEnabled(this);
         long now = AppData.now();
         long time = hasFixedDriver() ? Math.max(now, driverLeavesAt) : departAt;
-        long earliest = isJoining && !isFlexible ? LiftPlanner.earliestStart(canLeaveAt(), time) : time;
-        loading = true;
-        results = null;
-        render();
+        long earliest =
+                onBus != null ? now : isJoining && !isFlexible ? LiftPlanner.earliestStart(canLeaveAt(), time) : time;
+        if (!isAgain) {
+            loading = true;
+            results = null;
+            render();
+        }
         Results found = new Results();
         found.isJoining = isJoining;
         found.isArriveBy = by;
         runInBackground(
                 () -> {
-                    DoorWalks.prepare(timetable, settings.maxWalk, resolvedOrigin, goal);
+                    DoorWalks.prepare(timetable, settings.maxWalk, onBus == null ? resolvedOrigin : null, goal);
                     LiveFeed live = Math.abs(earliest - now) < 5400 ? AppData.freshLiveFeed() : null;
                     Planner planner = Planner.withUsualDelays(timetable, settings, live, earliest);
-                    LiftPlanner lifts =
-                            new LiftPlanner(timetable, planner, resolvedOrigin, driverFrom, driverGoal, goal, extra);
+                    LegTracker.LegTimes busTimes =
+                            onBus == null ? null : RideGuide.legTimes(timetable, onBus, live, null);
+                    StopsAhead ahead = onBus == null ? null : StopsAhead.of(timetable, onBus, busTimes, now);
+                    if (onBus != null && ahead == null) {
+                        found.buses.add(null);
+                        return;
+                    }
+                    LiftPlanner lifts = onBus == null
+                            ? new LiftPlanner(timetable, planner, resolvedOrigin, driverFrom, driverGoal, goal, extra)
+                            : new LiftPlanner(timetable, planner, ahead, driverFrom, driverGoal, goal, extra);
                     found.lifts = !isJoining
                             ? lifts.startingTogether(time, by, now)
                             : !isFlexible
@@ -585,10 +759,11 @@ public class LiftActivity extends BaseActivity {
                                     : by ? lifts.meetingToArriveBy(time, now) : lifts.meeting(time, now);
                     List<LiftPlanner.Lift> possible = found.lifts;
                     found.lifts = new ArrayList<>();
-                    Trip alone =
-                            by || !isJoining || possible.isEmpty() ? byBus(planner, goal, earliest, by, now) : null;
+                    Trip alone = onBus != null
+                            ? fromBus(onBus, settings, live, busTimes, goal, now)
+                            : by || !isJoining || possible.isEmpty() ? byBus(planner, goal, earliest, by, now) : null;
                     for (LiftPlanner.Lift lift : possible) {
-                        Trip bus = alone != null || by || !isJoining
+                        Trip bus = alone != null || by || !isJoining || onBus != null
                                 ? alone
                                 : byBus(planner, goal, lift.leaveAt, false, now);
                         if (isJoining && !lift.isWorthwhile() && bus != null && gain(lift, bus, by) < 60) {
@@ -597,6 +772,9 @@ public class LiftActivity extends BaseActivity {
                         }
                         found.lifts.add(lift);
                         found.buses.add(bus);
+                    }
+                    if (isTrempOn && !found.lifts.isEmpty()) {
+                        findTrempim(found, settings, live, goal, now);
                     }
                     if (found.lifts.isEmpty()) {
                         found.buses.add(found.bestAlone != null ? found.bestAlone : alone);
@@ -618,7 +796,42 @@ public class LiftActivity extends BaseActivity {
                     loading = false;
                     results = found;
                     render();
+                    loadFootpaths(request, found);
                 });
+    }
+
+    /** Looks for trempim before and after the best ride. */
+    private void findTrempim(Results found, Planner.Options settings, LiveFeed live, double[] goal, long now) {
+        LiftPlanner.Lift lift = found.lifts.get(0);
+        if (lift.trip != null && lift.trip.rideCount() > 0) {
+            double[] start = {timetable.stopLat[lift.stop] / 1e6, timetable.stopLon[lift.stop] / 1e6};
+            found.trempAfter = Tremp.offersFor(timetable, settings, live, lift.trip, start, goal, lift.trip.startTime);
+        }
+        if (lift.before != null && lift.before.rideCount() > 0) {
+            Prefs.Place meeting = stopPlace(lift.meetAt);
+            Trip.Leg ride = lift.asTrip(0).cars().get(0);
+            for (Tremp.Offer offer : Tremp.offersFor(
+                    timetable,
+                    settings,
+                    live,
+                    lift.before,
+                    resolvedOrigin,
+                    new double[] {meeting.lat, meeting.lon},
+                    Math.max(now, lift.leaveAt))) {
+                // Only where the user waits anyway, and if the driver can then come sooner.
+                if (offer.insteadOfLeg >= 0
+                        && Tremp.helpsBefore(timetable, settings, live, offer, ride, lift.trip, goal)) {
+                    found.trempBefore.add(offer);
+                }
+            }
+        }
+    }
+
+    private Trip fromBus(
+            Trip.Leg bus, Planner.Options settings, LiveFeed live, LegTracker.LegTimes times, double[] goal, long now) {
+        Trip current = new Trip();
+        current.legs.add(bus);
+        return Rerouter.fromBus(timetable, settings, live, current, 0, times, goal, now);
     }
 
     private Trip byBus(Planner planner, double[] goal, long time, boolean by, long now) {

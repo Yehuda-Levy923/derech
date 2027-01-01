@@ -120,6 +120,9 @@ public class LeaveService extends Service {
             firstRide++;
         }
         Trip.Leg leg = saved.trip.legs.get(firstRide);
+        if (leg.car != null) {
+            return adviseForCar(context, timetable, saved, leg, now);
+        }
         long walk = firstRide == 0 ? 0 : saved.trip.legs.get(0).seconds();
         boolean isGuess = firstRide > 0 && Footpaths.isGuess(timetable, saved.trip.legs.get(0), saved.ends);
         LegTracker.LegTimes times = LegTracker.timesNow(timetable, leg, live, etas);
@@ -156,6 +159,32 @@ public class LeaveService extends Service {
         advice.text = state
                 + (isGuess ? ". " + RideGuide.GUESSED_WALK : "")
                 + (doubt != null && doubt.isStrong() ? ". " + doubt.text : "");
+        advice.checkAgainAt = Math.max(5, Math.min(30, advice.leaveAt - now - 5));
+        if (advice.leaveAt - now > Alarms.WATCH_LEAD_SECONDS + 600) {
+            advice.finished = true;
+            advice.checkAgainAt = advice.leaveAt - now - Alarms.WATCH_LEAD_SECONDS;
+        }
+        return advice;
+    }
+
+    /** For a trip that starts with a ride in someone's car. */
+    private static Advice adviseForCar(
+            Context context, Timetable timetable, TripCodec.SavedTrip saved, Trip.Leg car, long now) {
+        Advice advice = new Advice();
+        Trip.Leg first = saved.trip.legs.get(0);
+        long walk = first.walk ? first.seconds() : 0;
+        advice.leaveAt = car.from - walk - (walk == 0 ? 0 : Prefs.alertMinutes(context));
+        advice.text = "The car is "
+                + (car.fromStop < 0 ? "where you start" : "at " + Names.stopWithCode(timetable, car.fromStop))
+                + " around "
+                + IsraelTime.formatTime(car.from)
+                + (walk >= 60 ? ". " + Names.formatMinutes(walk) + " walk" : "");
+        if (now >= advice.leaveAt - 10) {
+            advice.title = walk == 0 ? "Time for your ride" : "Time to leave for your ride";
+            advice.vibrate = advice.finished = true;
+            return advice;
+        }
+        advice.title = "Leave at " + IsraelTime.formatTime(advice.leaveAt) + " for your ride";
         advice.checkAgainAt = Math.max(5, Math.min(30, advice.leaveAt - now - 5));
         if (advice.leaveAt - now > Alarms.WATCH_LEAD_SECONDS + 600) {
             advice.finished = true;
@@ -201,7 +230,9 @@ public class LeaveService extends Service {
                     firstRide++;
                 }
                 List<Integer> codes = new ArrayList<>();
-                codes.add(timetable.stopCode[saved.trip.legs.get(firstRide).fromStop]);
+                if (saved.trip.legs.get(firstRide).isBus()) {
+                    codes.add(timetable.stopCode[saved.trip.legs.get(firstRide).fromStop]);
+                }
                 Advice advice = adviseAt(
                         this, timetable, saved, AppData.freshLiveFeed(), AppData.arrivalsAt(codes), AppData.now());
                 Intent open = TripActivity.intent(

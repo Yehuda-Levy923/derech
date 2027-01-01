@@ -219,6 +219,7 @@ public class GoActivity extends BaseActivity {
         }
         Trip trip = GuideService.trip;
         RideGuide guide = GuideService.guide;
+        RideStage stage = GuideService.stage;
         swipeArea.removeAllViews();
         if (trip == null && GuideService.resuming) {
             swipeArea.addView(ui.pad(ui.text("Picking your ride up again…", 24, ui.INK, Ui.BOLD), 16, 24, 16, 24));
@@ -246,7 +247,7 @@ public class GoActivity extends BaseActivity {
             map.setVisibility(View.GONE);
             return;
         }
-        if (guide == null) {
+        if (guide == null || stage == null) {
             swipeArea.addView(ui.pad(ui.text("Finding where you are…", 24, ui.INK, Ui.BOLD), 16, 24, 16, 24));
             drawTripOnMap(trip);
             return;
@@ -255,16 +256,13 @@ public class GoActivity extends BaseActivity {
         int leg = GuideService.currentLeg();
         steps = RideStep.stepsOf(
                 timetable,
-                Prefs.options(this),
-                trip,
+                stage,
                 leg,
                 GuideService.isRiding(),
                 GuideService.pastRides,
                 GuideService.currentRide,
                 AppData.freshLiveFeed(),
                 GuideService.currentArrivals(),
-                GuideService.ends,
-                GuideService.destination,
                 now);
         // An alert or a reroute is about the current step, so go back to it.
         if (seenAlerts != GuideService.alertCount
@@ -359,10 +357,10 @@ public class GoActivity extends BaseActivity {
             });
         }
         Tremp.Offer offer = GuideService.trempOffer;
-        if (offer != null && offer.until > now && (guide.kind == RideGuide.WAIT || guide.kind == RideGuide.LEAVE)) {
+        boolean canWait = guide.kind == RideGuide.WAIT || guide.kind == RideGuide.LEAVE || stage.car != null;
+        if (offer != null && offer.until > now && canWait) {
             swipeArea.addView(
-                    TrempSheet.offerRow(
-                            this, ui, timetable, offer, trip, GuideService.ends, GuideService.destination, now, false),
+                    TrempSheet.offerRow(this, ui, timetable, offer, stage.ride, stage.ends, stage.name, now, false),
                     ui.fillWidth(16, 12, 16, 0));
         }
 
@@ -386,6 +384,28 @@ public class GoActivity extends BaseActivity {
                     }));
                 }
             }
+        }
+        if (stage.isInCar) {
+            if (stage.car.toStop >= 0) {
+                actions.add(ui.secondaryButton("I got out", view -> {
+                    GuideService.gotOut();
+                    render();
+                }));
+            }
+        } else if (stage.car != null || stage.nextCar != null) {
+            if (!riding) {
+                actions.add(ui.secondaryButton("I'm in the car", view -> {
+                    GuideService.gotIn();
+                    render();
+                }));
+            }
+            actions.add(ui.secondaryButton("No ride after all", view -> {
+                GuideService.goWithoutCar();
+                Ui.toast(this, "Looking for the best way by bus…");
+            }));
+        } else if (riding) {
+            actions.add(ui.secondaryButton("I'm getting a ride", view -> getALiftLater()));
+        } else if (guide.bus != null) {
             actions.add(ui.secondaryButton("I got a ride", view -> gotALift()));
         }
         if (GuideService.isEstimatedOnBoard()) {
@@ -478,12 +498,29 @@ public class GoActivity extends BaseActivity {
             Ui.toast(this, "Still finding where you are");
             return;
         }
+        planLift(new double[] {location.getLatitude(), location.getLongitude()}, null);
+    }
+
+    /** Adds a ride to the bus that the user is on. */
+    private void getALiftLater() {
+        RideStage stage = GuideService.stage;
+        int leg = GuideService.currentLeg();
+        if (stage == null || leg >= stage.ride.rides().size()) {
+            return;
+        }
+        Trip.Leg bus = stage.ride.rides().get(leg);
+        planLift(new double[] {timetable.stopLat[bus.fromStop] / 1e6, timetable.stopLon[bus.fromStop] / 1e6}, bus);
+    }
+
+    private void planLift(double[] origin, Trip.Leg bus) {
+        double[] ends = GuideService.ends;
         LiftActivity.from = Prefs.Place.currentLocation();
-        LiftActivity.origin = new double[] {location.getLatitude(), location.getLongitude()};
+        LiftActivity.origin = origin;
         LiftActivity.when = AppData.now();
         LiftActivity.arriveBy = false;
         LiftActivity.to = new Prefs.Place(GuideService.destination, "", ends[2], ends[3]);
         LiftActivity.other();
+        LiftActivity.bus = bus;
         open(LiftActivity.class);
     }
 

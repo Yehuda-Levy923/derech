@@ -37,6 +37,8 @@ public class GuideService extends Service {
     static volatile PastRide currentRide;
     // Set before starting if the rider is already on the first bus.
     static volatile boolean onBoard;
+    // What the trip comes down to right now.
+    static volatile RideStage stage;
     private static GuideService instance;
 
     static volatile boolean resuming;
@@ -45,6 +47,12 @@ public class GuideService extends Service {
     private static final int WALKS_GAP_SECONDS = 180;
     private static final int PAY_FROM_SECONDS = 200;
     private static final int PAY_UNTIL_SECONDS = 600;
+    // How far the meeting can move before the driver should hear of it.
+    private static final int NEWS_FOR_DRIVER_SECONDS = 300;
+    private static final int BETTER_BY_SECONDS = 180;
+    private static final String UNTIL_THE_CAR = " That's to where you meet the driver.";
+    // Metres per second of someone who isn't walking any more.
+    private static final int DRIVING_SPEED = 5;
 
     private boolean hasLocation;
     private long alarmSetAt;
@@ -54,6 +62,8 @@ public class GuideService extends Service {
     private final LocationTracker location = new LocationTracker();
     private final Set<String> alertsGiven = new HashSet<>();
     private Timetable timetable;
+    // The trip that is followed, and the part of it with the buses that matter now.
+    private Trip followed;
     private Trip ride;
     private int currentLeg;
     private boolean riding;
@@ -76,6 +86,24 @@ public class GuideService extends Service {
 
     private long estimatedDelayAt;
 
+    // How close the user came to the stop to get off at, in metres, since being told to.
+    private float nearestToStop = Float.MAX_VALUE;
+
+    private boolean isInCar;
+    private long inCarSince;
+    // When the user last wasn't in anything that drives, on the way from the last bus to the driver.
+    private long drivingSince;
+    private boolean isWithoutCar;
+    private boolean wasDriverCalled;
+    // When the driver expects the user, as last said.
+    private long driverToldAt;
+    private long carCheckedAt;
+    // When the user will be where they meet the driver.
+    private long meetingAt;
+    // Driving times to where the user gets out.
+    private int[] drivesOut;
+    private Trip.Leg drivesOutOf;
+
     private Notification currentNotification;
     private boolean isPayTime;
 
@@ -94,10 +122,10 @@ public class GuideService extends Service {
     static void acceptBetterWay() {
         GuideService service = instance;
         DelayImpact offered = impact;
-        if (service == null || offered == null || offered.better == null || trip != service.ride) {
+        if (service == null || offered == null || offered.better == null || trip != service.followed) {
             return;
         }
-        replaceTrip(service.ride, offered.better);
+        service.replaceRide(offered.better, offered.betterStart);
         service.getSystemService(NotificationManager.class).cancel(service.notificationBase + 9);
         service.scheduleFollow();
         service.check();
@@ -138,6 +166,32 @@ public class GuideService extends Service {
         }
     }
 
+    /** The user got into the car, maybe before reaching the place to meet. */
+    static void gotIn() {
+        GuideService service = instance;
+        if (service != null && service.hasCarAhead()) {
+            service.getIn(AppData.now());
+            service.check();
+        }
+    }
+
+    static void gotOut() {
+        GuideService service = instance;
+        if (service != null && service.isInCar && stage.car.toStop >= 0) {
+            service.getOut(AppData.now());
+            service.check();
+        }
+    }
+
+    /** The driver isn't coming after all. */
+    static void goWithoutCar() {
+        GuideService service = instance;
+        if (service != null && service.hasCarAhead()) {
+            service.isWithoutCar = true;
+            service.refreshLive();
+        }
+    }
+
     /** True if being on board is only inferred from the schedule. */
     static boolean isEstimatedOnBoard() {
         GuideService service = instance;
@@ -160,6 +214,7 @@ public class GuideService extends Service {
         ends = tripEnds;
         previousTrip = null;
         guide = null;
+        stage = null;
         trempOffer = null;
         impact = null;
         onBoard = aboard;
@@ -171,6 +226,7 @@ public class GuideService extends Service {
     static void end(Context context) {
         trip = null;
         guide = null;
+        stage = null;
         trempOffer = null;
         impact = null;
         forgetRide(context);
@@ -359,7 +415,11 @@ public class GuideService extends Service {
         String state = text.toString();
         if (!state.equals(savedState)) {
             savedState = state;
-            Prefs.rideProgress(this, state, ride.arrival() + OVERDUE_SECONDS);
+            Prefs.rideProgress(this, state, followed.arrival() + OVERDUE_SECONDS);
+        }
+        if (stage.car != null || stage.nextCar != null) {
+            Prefs.carProgress(
+                    this, (isInCar ? 1 : 0) + " " + inCarSince + " " + (wasDriverCalled ? 1 : 0) + " " + driverToldAt);
         }
         if (now - alarmSetAt >= 60 || now < alarmSetAt) {
             alarmSetAt = now;
@@ -393,14 +453,16 @@ public class GuideService extends Service {
                     stopSelf();
                     return;
                 }
-                trip = ride = saved.trip;
+                trip = saved.trip;
                 destination = saved.name;
                 ends = saved.ends;
+                restoreCarProgress(Prefs.carProgress(context));
+                timetable = AppData.timetable;
+                takeStage();
                 previousTrip = null;
                 guide = null;
                 trempOffer = null;
                 onBoard = false;
-                timetable = AppData.timetable;
                 alertsGiven.clear();
                 currentLeg = 0;
                 riding = confirmedOnBoard = connectionMissed = false;
@@ -412,13 +474,15 @@ public class GuideService extends Service {
                 // Skip rides that ended while the service was down, and board the bus that should have left.
                 List<Trip.Leg> rides = ride.rides();
                 long now = AppData.now();
-                while (currentLeg < rides.size() - 1
+                while (stage.car == null
+                        && currentLeg < rides.size() - 1
                         && RideGuide.legTimes(timetable, rides.get(currentLeg), AppData.freshLiveFeed(), null).to
                                 < now) {
                     advance(0);
                     riding = confirmedOnBoard = false;
                 }
-                if (currentLeg < rides.size()
+                if (stage.car == null
+                        && currentLeg < rides.size()
                         && !riding
                         && LocationTracker.recentLocation(120) == null
                         && now
@@ -431,6 +495,15 @@ public class GuideService extends Service {
                 beginFollowing();
             });
         });
+    }
+
+    private void restoreCarProgress(String progress) {
+        String[] fields = progress.split(" ");
+        boolean isSaved = fields.length == 4;
+        isInCar = isSaved && fields[0].equals("1");
+        inCarSince = isSaved ? Long.parseLong(fields[1]) : 0;
+        wasDriverCalled = isSaved && fields[2].equals("1");
+        driverToldAt = isSaved ? Long.parseLong(fields[3]) : 0;
     }
 
     private void restoreProgress(String progress) {
@@ -475,11 +548,11 @@ public class GuideService extends Service {
                 int cut = blocks[i].indexOf('\n');
                 String[] numbers = blocks[i].substring(1, cut).split(" ");
                 TripCodec.SavedTrip saved = TripCodec.decode(timetable, "\n" + blocks[i].substring(cut + 1));
-                if (saved == null || saved.trip.rideCount() == 0) {
+                if (saved == null) {
                     continue;
                 }
                 PastRide pastRide = new PastRide();
-                pastRide.leg = saved.trip.rides().get(0);
+                pastRide.leg = saved.trip.legs.get(0);
                 pastRide.boardedAt = Long.parseLong(numbers[0]);
                 pastRide.leftAt = Long.parseLong(numbers[1]);
                 pastRide.boardDelay = Long.parseLong(numbers[2]);
@@ -552,7 +625,7 @@ public class GuideService extends Service {
             wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "derech:trip");
             wakeLock.setReferenceCounted(false);
         }
-        wakeLock.acquire(Math.max(600, ride.arrival() + OVERDUE_SECONDS - AppData.now()) * 1000);
+        wakeLock.acquire(Math.max(600, followed.arrival() + OVERDUE_SECONDS - AppData.now()) * 1000);
         trackLocation();
         AppData.MAIN_THREAD.removeCallbacks(followLoop);
         followLoop.run();
@@ -617,8 +690,15 @@ public class GuideService extends Service {
             restoreRide();
             return START_STICKY;
         }
-        ride = trip;
         timetable = AppData.timetable;
+        Footpaths.applyToTrip(timetable, Prefs.options(this), trip, ends);
+        List<Trip.Leg> legs = trip.legs;
+        // Someone who starts with the driver is about to get in, and not waiting for the car.
+        isInCar = legs.get(0).car != null && legs.get(0).from <= AppData.now() + 60;
+        inCarSince = isInCar ? AppData.now() : 0;
+        forgetDriver();
+        isWithoutCar = false;
+        takeStage();
         resuming = false;
         goForeground(buildNotification("trip", "Your ride", "Starting…"), true);
         lastWarning = null;
@@ -630,11 +710,11 @@ public class GuideService extends Service {
         trempCheckedAt = 0;
         arrivals = null;
         notificationBase = 10;
-        Footpaths.applyToTrip(timetable, Prefs.options(this), ride, ends);
-        Prefs.savedRide(this, TripCodec.encode(timetable, ride, destination, ends));
+        Prefs.savedRide(this, TripCodec.encode(timetable, trip, destination, ends));
         // Start at the first ride that isn't over yet.
         List<Trip.Leg> rides = ride.rides();
         while (!onBoard
+                && stage.car == null
                 && currentLeg < rides.size() - 1
                 && RideGuide.legTimes(timetable, rides.get(currentLeg), AppData.freshLiveFeed(), null).to
                         < AppData.now()) {
@@ -660,11 +740,12 @@ public class GuideService extends Service {
         if (!alive) {
             return;
         }
-        if (!loading && trip == ride) {
+        if (!loading && trip == followed) {
             loading = true;
             AppData.BACKGROUND.execute(() -> {
-                Trip followed = ride;
+                Trip was = followed;
                 boolean hasNewWalks = prepareWalks();
+                prepareDrives();
                 List<Trip.Leg> rides = ride.rides();
                 if (currentLeg < rides.size()) {
                     AppData.refreshLiveFeed();
@@ -677,20 +758,32 @@ public class GuideService extends Service {
                     arrivals = AppData.arrivalsAt(list);
                 }
                 boolean gave = connectionMissed;
-                Reroute reroute = findReroute();
+                boolean isLeavingCar = isWithoutCar;
+                Reroute reroute = isLeavingCar ? findWayWithoutCar() : findReroute();
+                if (reroute == null) {
+                    reroute = findWayAfterCar();
+                }
+                Reroute found = reroute;
                 DelayImpact impact = reroute == null ? assessDelays() : null;
                 checkTremp();
                 AppData.onMainThread(() -> {
                     loading = false;
-                    if (alive && hasNewWalks && followed == ride) {
-                        Footpaths.applyToTrip(timetable, Prefs.options(this), ride, ends);
+                    isWithoutCar = false;
+                    if (alive && hasNewWalks && was == followed) {
+                        Footpaths.applyToTrip(timetable, Prefs.options(this), ride, stage.ends);
                     }
-                    if (alive && reroute != null) {
-                        applyReroute(reroute);
+                    if (alive && found != null) {
+                        applyReroute(found);
+                    } else if (alive && isLeavingCar) {
+                        alert(
+                                "alert",
+                                notificationBase + 9,
+                                "No way found without the ride",
+                                "Your trip stays as it was.");
                     } else if (alive && gave) {
                         alert("alert", notificationBase + 9, "No better way found", "Your trip stays as it was.");
                     }
-                    if (alive && reroute == null) {
+                    if (alive && found == null) {
                         assessDelays(impact);
                     }
                     if (alive) {
@@ -703,10 +796,11 @@ public class GuideService extends Service {
 
     /** Gets the real walks to the first stop and to the destination. Returns whether anything new arrived. */
     private boolean prepareWalks() {
-        double[] goal = ends;
-        if (goal == null) {
+        RideStage stage = GuideService.stage;
+        if (stage == null || ends == null) {
             return false;
         }
+        double[] goal = stage.ends;
         double[] here = currentPlace();
         // On the planned walk, its length says enough, and the server isn't asked again at every step.
         double[] start = here == null || RideGuide.isOnPlannedWalk(timetable, ride, here, goal)
@@ -726,11 +820,11 @@ public class GuideService extends Service {
 
     /** Reassesses the trip when its times change, and at least every two minutes. */
     private DelayImpact assessDelays() {
-        Trip followed = this.ride;
-        double[] goal = ends;
-        List<Trip.Leg> rides = followed.rides();
-        lastRerouted = followed;
-        if (currentLeg >= rides.size() || goal == null) {
+        Trip ride = this.ride;
+        RideStage stage = GuideService.stage;
+        List<Trip.Leg> rides = ride.rides();
+        lastRerouted = ride;
+        if (stage == null || stage.car != null || currentLeg >= rides.size()) {
             return null;
         }
         long now = AppData.now();
@@ -744,22 +838,26 @@ public class GuideService extends Service {
         }
         lastMovedAt = sum;
         impactCheckedAt = now;
-        return DelayImpact.assess(
+        DelayImpact impact = DelayImpact.assess(
                 timetable,
-                Prefs.options(this).withAim(followed.aim),
-                followed,
+                Prefs.options(this).withAim(ride.aim),
+                ride,
                 currentLeg,
                 riding,
                 currentPlace(),
                 AppData.freshLiveFeed(),
                 arrivals,
-                goal,
+                stage.ends,
                 Prefs.trempEnabled(this),
                 now);
+        if (impact != null && stage.nextCar != null) {
+            impact.text += UNTIL_THE_CAR;
+        }
+        return impact;
     }
 
     private void assessDelays(DelayImpact found) {
-        if (lastRerouted != ride || trip != ride) {
+        if (lastRerouted != ride || trip != followed) {
             return;
         }
         impact = found;
@@ -773,8 +871,7 @@ public class GuideService extends Service {
         // The current ride stays the same, so the trip can be updated without asking.
         if (found.nothingToDecide) {
             lastWarning = found;
-            Trip betterWay = found.better;
-            replaceTrip(ride, betterWay);
+            replaceRide(found.better, found.betterStart);
             scheduleFollow();
             lastWarning = found;
             if (say) {
@@ -788,14 +885,17 @@ public class GuideService extends Service {
     }
 
     private void checkTremp() {
-        Trip followed = this.ride;
-        List<Trip.Leg> rides = followed.rides();
+        Trip ride = this.ride;
+        RideStage stage = GuideService.stage;
+        List<Trip.Leg> rides = ride.rides();
         long now = AppData.now();
-        if (!Prefs.trempEnabled(this) || riding || currentLeg >= rides.size() || ends == null) {
+        // A driver who comes at a fixed time isn't there any sooner.
+        boolean isPointless = stage == null || stage.nextCar != null && !stage.nextCar.car.isFlexible;
+        if (!Prefs.trempEnabled(this) || isPointless || riding || currentLeg >= rides.size()) {
             trempOffer = null;
             return;
         }
-        if (trempOffer != null && (now > trempOffer.until || trempOffer.busArrival != followed.arrival())) {
+        if (trempOffer != null && (now > trempOffer.until || trempOffer.busArrival != ride.arrival())) {
             trempOffer = null;
         }
         if (now - trempCheckedAt < 90) {
@@ -803,11 +903,16 @@ public class GuideService extends Service {
         }
         trempCheckedAt = now;
         Trip.Leg leg = rides.get(currentLeg);
-        double[] goal = ends;
+        double[] goal = stage.ends;
         double[] place = currentPlace();
         long walk =
                 place == null ? 0 : (long) (Walk.to(timetable, place, leg.fromStop).metres / Prefs.options(this).speed);
-        if (walk > 1800) {
+        long readyAt = now + walk;
+        if (stage.car != null) {
+            int first = ride.legs.indexOf(leg);
+            readyAt = Math.max(now, outAt(stage, now))
+                    + (first == 0 ? 0 : ride.legs.get(0).seconds());
+        } else if (walk > 1800) {
             return;
         }
         Tremp.Offer offer = Tremp.whileWaiting(
@@ -815,14 +920,28 @@ public class GuideService extends Service {
                 Prefs.options(this),
                 TripActivity.liveTrips(timetable, arrivals),
                 leg.fromStop,
-                now + walk,
+                readyAt,
                 RideGuide.legTimes(timetable, leg, AppData.freshLiveFeed(), arrivals).from,
-                followed.arrival(),
+                ride.arrival(),
                 new double[] {goal[2], goal[3]});
         if (offer != null) {
-            offer.insteadOfLeg = followed.legs.indexOf(leg);
+            offer.insteadOfLeg = ride.legs.indexOf(leg);
         }
-        if (followed == this.ride) {
+        if (offer != null && stage.nextCar != null) {
+            Trip onward = stage.whole.parts().get(1);
+            double[] end = ends;
+            boolean helps = end != null
+                    && Tremp.helpsBefore(
+                            timetable,
+                            Prefs.options(this),
+                            TripActivity.liveTrips(timetable, arrivals),
+                            offer,
+                            stage.nextCar,
+                            onward,
+                            new double[] {end[2], end[3]});
+            offer = helps ? offer : null;
+        }
+        if (ride == this.ride) {
             trempOffer = offer;
         }
     }
@@ -835,16 +954,148 @@ public class GuideService extends Service {
     static final class Reroute {
         Trip from;
         Trip to;
+        /** Where that starts, if it isn't on the current bus. */
+        double[] start;
+
+        /** Set if this replaces everything that is left, and not only the buses that are followed. */
+        boolean isWholeTrip;
+        /** Set if the buses that are followed stay the same. */
+        boolean isForLater;
+
         String title;
         String text;
     }
 
+    /** By bus from here on, if the driver isn't coming. */
+    private Reroute findWayWithoutCar() {
+        RideStage stage = GuideService.stage;
+        double[] goal = ends;
+        if (stage == null || goal == null) {
+            return null;
+        }
+        long now = AppData.now();
+        Trip ride = this.ride;
+        List<Trip.Leg> rides = ride.rides();
+        Planner.Options options = Prefs.options(this).withAim(ride.aim);
+        Planner.LiveTrips live = TripActivity.liveTrips(timetable, arrivals);
+        Reroute change = new Reroute();
+        change.from = ride;
+        change.isWholeTrip = true;
+        if (riding && currentLeg < rides.size()) {
+            Trip.Leg bus = rides.get(currentLeg);
+            change.to = Rerouter.fromBus(
+                    timetable,
+                    options,
+                    live,
+                    ride,
+                    ride.legs.indexOf(bus),
+                    RideGuide.legTimes(timetable, bus, AppData.freshLiveFeed(), arrivals),
+                    new double[] {goal[2], goal[3]},
+                    now);
+        } else {
+            double[] place = currentPlace();
+            double[] here = place != null ? place : stage.meetingPlace(timetable);
+            DoorWalks.prepare(timetable, options.maxWalk, here, new double[] {goal[2], goal[3]});
+            List<Trip> ways = Planner.withUsualDelays(timetable, options, live, now)
+                    .plan(here[0], here[1], goal[2], goal[3], now + 30, false, 1, null);
+            change.to = ways.isEmpty() ? null : ways.get(0);
+            change.start = here;
+        }
+        if (change.to == null) {
+            return null;
+        }
+        change.title = "New way without the ride";
+        change.text = describeReroute(timetable, change.to, riding && change.to.rideCount() > 0);
+        return change;
+    }
+
+    /** Checks whether the bus after the car still fits, or if an earlier one does. */
+    private Reroute findWayAfterCar() {
+        RideStage stage = GuideService.stage;
+        long now = AppData.now();
+        RideGuide guide = GuideService.guide;
+        if (stage == null || guide == null || now - carCheckedAt < 55 && now >= carCheckedAt) {
+            return null;
+        }
+        Trip.Leg car = stage.car != null ? stage.car : stage.nextCar;
+        if (car == null || car.toStop < 0 || stage.car == null && meetingAt == 0) {
+            return null;
+        }
+        List<Trip> parts = stage.whole.parts();
+        Trip planned = parts.get(1);
+        if (planned.rideCount() == 0 || stage.whole.cars().size() > 1) {
+            return null;
+        }
+        carCheckedAt = now;
+        long out = stage.car != null ? outAt(stage, now) : RideStage.outAt(car, meetingAt);
+        Trip.Leg bus = planned.rides().get(0);
+        long walk = planned.legs.get(0).walk ? planned.legs.get(0).seconds() : 0;
+        long ready = RideGuide.legTimes(timetable, bus, AppData.freshLiveFeed(), arrivals).from - walk;
+        boolean isMissed = out > ready;
+        double[] goal = ends;
+        Trip other = Planner.withUsualDelays(
+                        timetable,
+                        Prefs.options(this).withAim(stage.whole.aim),
+                        TripActivity.liveTrips(timetable, arrivals),
+                        now)
+                .onward(new int[] {car.toStop}, new long[] {out + marginFor(stage, out - now)}, goal[2], goal[3], 0);
+        if (other == null
+                || Rerouter.continuesAs(planned, other)
+                || !isMissed && other.arrival() > planned.arrival() - BETTER_BY_SECONDS) {
+            return null;
+        }
+        Reroute change = new Reroute();
+        change.from = ride;
+        change.isWholeTrip = true;
+        change.isForLater = true;
+        change.to = stage.whole.withPart(1, other);
+        change.title = isMissed
+                ? "After the ride you'd miss the " + Names.lineName(timetable, timetable.routeOf(bus.line))
+                : "There's an earlier bus after the ride";
+        change.text = describeReroute(timetable, other, false);
+        return change;
+    }
+
+    /** Traffic can still cost time on what is left of the drive. */
+    private static long marginFor(RideStage stage, long drive) {
+        return stage.car == null || !stage.isInCar
+                ? (stage.car != null ? stage.car : stage.nextCar).car.spareSeconds
+                : Math.max(60, drive * 15 / 100);
+    }
+
+    /** Works out the drive to where the user gets out, from anywhere. Takes a moment. */
+    private void prepareDrives() {
+        RideStage stage = GuideService.stage;
+        double[] goal = ends;
+        if (stage != null && stage.car != null && drivesOutOf != stage.car && goal != null) {
+            drivesOut = Roads.drives(timetable, RideStage.placeAfter(timetable, stage.car, goal), true);
+            drivesOutOf = stage.car;
+        }
+    }
+
+    /** When the car is where the user gets out. */
+    private long outAt(RideStage stage, long now) {
+        Trip.Leg car = stage.car;
+        if (!stage.isInCar) {
+            return RideStage.outAt(car, now);
+        }
+        double[] here = currentPlace();
+        if (here == null || drivesOutOf != car) {
+            return Math.max(now, inCarSince + car.seconds());
+        }
+        // Off the roads that buses take, the share of the way that is left says more.
+        double[] out = RideStage.placeAfter(timetable, car, ends);
+        double wholeWay = Math.max(1, RideGuide.metresBetween(stage.meetingPlace(timetable), out));
+        long share = (long) (car.seconds() * (RideGuide.metresBetween(here, out) / wholeWay));
+        return now + Math.min(share, Roads.secondsAt(timetable, drivesOut, here));
+    }
+
     private Reroute findReroute() {
         Trip trip = this.ride;
+        RideStage stage = GuideService.stage;
         List<Trip.Leg> rides = trip.rides();
         long now = AppData.now();
-        double[] goal = GuideService.ends;
-        if (currentLeg >= rides.size() || goal == null || now - reroutedAt < 60) {
+        if (stage == null || stage.car != null || currentLeg >= rides.size() || now - reroutedAt < 60) {
             return null;
         }
         Location location = LocationTracker.recentLocation(120);
@@ -861,8 +1112,11 @@ public class GuideService extends Service {
                 left,
                 location == null ? null : new double[] {location.getLatitude(), location.getLongitude()},
                 arrivals,
-                goal,
+                stage.ends,
                 now);
+        if (found != null && stage.nextCar != null) {
+            found.text += UNTIL_THE_CAR;
+        }
         if (found != null || connectionMissed) {
             reroutedAt = now;
         }
@@ -908,6 +1162,7 @@ public class GuideService extends Service {
         List<Trip> ways = planner.plan(here[0], here[1], ends[2], ends[3], now + 30, false, 1, null);
         if (!ways.isEmpty()) {
             change.to = ways.get(0);
+            change.start = here;
         }
         if (change.to == null) {
             return null;
@@ -958,16 +1213,103 @@ public class GuideService extends Service {
     }
 
     private void applyReroute(Reroute change) {
-        if (trip != ride || change.from != ride) {
+        if (trip != followed || change.from != ride) {
             return;
         }
-        replaceTrip(ride, change.to);
-        scheduleFollow();
+        if (change.isForLater) {
+            replaceTrip(followed, change.to);
+            takeStage();
+            Prefs.savedRide(this, TripCodec.encode(timetable, trip, destination, ends));
+        } else if (change.isWholeTrip) {
+            isInCar = false;
+            forgetDriver();
+            startFrom(change.start);
+            replaceTrip(followed, change.to);
+            scheduleFollow();
+        } else {
+            replaceRide(change.to, change.start);
+            scheduleFollow();
+        }
         alert("alert", notificationBase + 9, change.title, change.text);
     }
 
+    /** Takes another way in place of the buses that are followed now. */
+    private void replaceRide(Trip better, double[] start) {
+        startFrom(start);
+        replaceTrip(followed, stage.with(better));
+    }
+
+    /** The walk to the first stop is measured from where the trip starts, so that has to move along. */
+    private static void startFrom(double[] start) {
+        double[] old = ends;
+        if (start != null && old != null) {
+            ends = new double[] {start[0], start[1], old[2], old[3]};
+        }
+    }
+
+    /** Works out which part of the trip is next. */
+    private void takeStage() {
+        followed = trip;
+        stage = RideStage.of(timetable, trip, ends, destination, isInCar);
+        ride = stage.ride;
+        isInCar = stage.isInCar;
+    }
+
+    private boolean hasCarAhead() {
+        return stage != null && (stage.nextCar != null || stage.car != null && !stage.isInCar);
+    }
+
+    private void forgetDriver() {
+        wasDriverCalled = false;
+        driverToldAt = 0;
+        meetingAt = 0;
+    }
+
+    /** Goes on with what is left of the trip after the buses to the car, or after the car. */
+    private void goOn() {
+        double[] start =
+                stage.car == null ? stage.meetingPlace(timetable) : RideStage.placeAfter(timetable, stage.car, ends);
+        Trip rest = stage.rest();
+        ends = new double[] {start[0], start[1], ends[2], ends[3]};
+        riding = false;
+        currentRide = null;
+        replaceTrip(followed, rest);
+        scheduleFollow();
+    }
+
+    private void getIn(long now) {
+        if (stage.car == null) {
+            if (riding) {
+                advance(now);
+            }
+            goOn();
+        }
+        isInCar = true;
+        inCarSince = now;
+        takeStage();
+        currentRide = new PastRide();
+        currentRide.leg = stage.car;
+        currentRide.boardedAt = now;
+    }
+
+    private void getOut(long now) {
+        PastRide finished = currentRide;
+        if (finished == null || finished.leg.car == null) {
+            finished = new PastRide();
+            finished.leg = stage.car;
+        }
+        finished.leftAt = now;
+        List<PastRide> done = new ArrayList<>(pastRides);
+        done.add(finished);
+        pastRides = done;
+        isInCar = false;
+        inCarSince = 0;
+        forgetDriver();
+        goOn();
+    }
+
     private void scheduleFollow() {
-        ride = trip;
+        takeStage();
         currentLeg = 0;
         impact = null;
         lastWarning = null;
@@ -979,7 +1321,7 @@ public class GuideService extends Service {
         trempOffer = null;
         trempCheckedAt = 0;
         guide = null;
-        Prefs.savedRide(this, TripCodec.encode(timetable, ride, destination, ends));
+        Prefs.savedRide(this, TripCodec.encode(timetable, trip, destination, ends));
         if (!ride.rides().isEmpty() && riding && ride.legs.get(0).walk) {
             riding = false;
         }
@@ -1004,8 +1346,8 @@ public class GuideService extends Service {
         if (!alive) {
             return;
         }
-        if (trip != ride) {
-            if (trip == null || previousTrip != ride) {
+        if (trip != followed) {
+            if (trip == null || previousTrip != followed) {
                 stopSelf();
                 return;
             }
@@ -1016,6 +1358,10 @@ public class GuideService extends Service {
         double[] here = currentPlace();
         Location at = LocationTracker.recentLocation(90);
         LiveFeed live = AppData.freshLiveFeed();
+        if (stage.car != null) {
+            checkCar(here, at, now);
+            return;
+        }
         if (currentLeg < rides.size()) {
             Trip.Leg leg = rides.get(currentLeg);
             LegTracker.LegTimes times = RideGuide.legTimes(timetable, leg, live, arrivals);
@@ -1048,6 +1394,11 @@ public class GuideService extends Service {
                 boolean near = passed >= leg.alight - 1 && (off < 1200 || times.to - now < 120)
                         || off < 500 && passed >= leg.alight - 2
                         || here == null && times.to - now < 60;
+                if (near && !alertsGiven.contains("off" + currentLeg)) {
+                    nearestToStop = Float.MAX_VALUE;
+                }
+                nearestToStop = Float.isNaN(off) ? nearestToStop : Math.min(nearestToStop, off);
+                boolean isPastStop = off > 900 && off > nearestToStop + 500;
                 if (near && alertsGiven.add("off" + currentLeg)) {
                     alert(
                             "alert",
@@ -1064,7 +1415,7 @@ public class GuideService extends Service {
                                             : ""));
                 }
                 if (off < 90 && passed >= leg.alight - 2
-                        || alertsGiven.contains("off" + currentLeg) && off > 900 && now > times.to - 60
+                        || alertsGiven.contains("off" + currentLeg) && isPastStop && now > times.to - 60
                         || now > times.to + (here == null ? 60 : 900)) {
                     advance(now);
                     riding = false;
@@ -1084,11 +1435,32 @@ public class GuideService extends Service {
                 here,
                 live,
                 arrivals,
-                ends,
-                destination,
+                stage.ends,
+                stage.name,
                 Prefs.alertMinutes(this),
                 now);
         this.guide = guide;
+        if (stage.nextCar != null) {
+            boolean isThere = currentLeg >= rides.size() && here == null && now > ride.arrival() + 60;
+            if (guide.kind == RideGuide.ARRIVED || isThere) {
+                goOn();
+                alert("alert", notificationBase + 6, "Meet the driver here", stageSummary());
+                check();
+                return;
+            }
+            boolean isDriving =
+                    currentLeg >= rides.size() && isDrivingAwayFrom(stage.meetingPlace(timetable), here, at);
+            if (!isDriving || drivingSince == 0) {
+                drivingSince = now;
+            }
+            // Before the driver is due, it's more likely the bus, a moment before it stops or past the stop.
+            if (now - drivingSince >= 60 && now > stage.nextCar.from - 180) {
+                getIn(drivingSince);
+                check();
+                return;
+            }
+            keepDriverInformed(guide, now);
+        }
         if (guide.kind == RideGuide.ARRIVED) {
             if (alertsGiven.add("there")) {
                 alert("alert", notificationBase + 95, "You're there", destination);
@@ -1098,11 +1470,19 @@ public class GuideService extends Service {
         }
         if (currentLeg >= rides.size()
                 ? now > guide.arrival + 2700 || here == null && now > ride.arrival() + 900
-                : now > ride.arrival() + OVERDUE_SECONDS) {
+                : now > followed.arrival() + OVERDUE_SECONDS) {
             finishRide();
             return;
         }
         saveProgress(now);
+        showProgress(guide, now);
+        if (currentLeg >= rides.size() || riding) {
+            return;
+        }
+        alertBeforeBus(guide, live, now);
+    }
+
+    private void showProgress(RideGuide guide, long now) {
         isPayTime = isPayTime(guide, now);
         alert(
                 "trip",
@@ -1115,10 +1495,10 @@ public class GuideService extends Service {
                         + (guide.warning == null ? "" : ". " + guide.warning)
                         + (guide.isWalkGuessed ? ". " + RideGuide.GUESSED_WALK : "")
                         + (hasLocation || !LocationTracker.isAllowed(this) ? "" : ". Tap so it can see where you are"));
-        if (currentLeg >= rides.size() || riding) {
-            return;
-        }
-        Trip.Leg leg = rides.get(currentLeg);
+    }
+
+    private void alertBeforeBus(RideGuide guide, LiveFeed live, long now) {
+        Trip.Leg leg = ride.rides().get(currentLeg);
         LegTracker.LegTimes times = RideGuide.legTimes(timetable, leg, live, arrivals);
         String num = Names.lineName(timetable, timetable.routeOf(leg.line));
         long in = times.from - now;
@@ -1167,6 +1547,137 @@ public class GuideService extends Service {
         }
     }
 
+    private static boolean isDrivingAwayFrom(double[] place, double[] here, Location at) {
+        return here != null
+                && at != null
+                && at.hasSpeed()
+                && at.getSpeed() > DRIVING_SPEED
+                && RideGuide.metresBetween(here, place) > 300;
+    }
+
+    /** Follows the user from the place to meet the driver to where they get out. */
+    private void checkCar(double[] here, Location at, long now) {
+        Trip.Leg car = stage.car;
+        if (!isInCar
+                && (here == null ? now > car.from + 120 : isDrivingAwayFrom(stage.meetingPlace(timetable), here, at))) {
+            getIn(now);
+        }
+        long out = outAt(stage, now);
+        if (isInCar && car.toStop >= 0) {
+            int metres = here == null ? -1 : RideGuide.metresBetween(here, RideStage.placeAfter(timetable, car, ends));
+            boolean isStopped = at != null && (!at.hasSpeed() || at.getSpeed() < 2);
+            if (metres < 0 ? now > out + car.car.spareSeconds : metres < 120 && isStopped) {
+                getOut(now);
+                check();
+                return;
+            }
+            if (metres >= 0 && metres < 1500 && alertsGiven.add("car")) {
+                alert(
+                        "alert",
+                        notificationBase + 7,
+                        "Get out soon",
+                        Names.stopWithCode(timetable, car.toStop) + afterCar());
+            }
+        }
+        RideGuide guide = RideGuide.atCar(timetable, stage, here, out, now);
+        if (isInCar) {
+            guide.next = afterCar().replaceFirst("^, then", "Then");
+        }
+        GuideService.guide = guide;
+        boolean isThere = guide.kind == RideGuide.ARRIVED;
+        if (isThere && alertsGiven.add("there")) {
+            alert("alert", notificationBase + 95, "You're there", destination);
+        }
+        if (isThere
+                || now > followed.arrival() + OVERDUE_SECONDS
+                || isInCar && car.toStop < 0 && here == null && now > guide.arrival + 900) {
+            finishRide();
+            return;
+        }
+        saveProgress(now);
+        showProgress(guide, now);
+    }
+
+    /** For example ", then the 160 at 15:20", or empty if the car goes to the destination. */
+    private String afterCar() {
+        List<Trip.Leg> rides = ride.rides();
+        if (stage.car.toStop < 0) {
+            return "";
+        }
+        if (rides.isEmpty()) {
+            return ", then walk " + Names.formatMinutes(Math.max(60, ride.seconds())) + " to " + stage.name;
+        }
+        Trip.Leg bus = rides.get(0);
+        return ", then the "
+                + Names.lineName(timetable, timetable.routeOf(bus.line))
+                + " at "
+                + IsraelTime.formatTime(RideGuide.legTimes(timetable, bus, AppData.freshLiveFeed(), arrivals).from)
+                + (bus.fromStop == stage.car.toStop ? "" : " from " + Names.stopWithCode(timetable, bus.fromStop));
+    }
+
+    private String stageSummary() {
+        Trip.Leg car = stage.car;
+        return stage.meetingName(timetable) + ", about " + IsraelTime.formatTime(Math.max(AppData.now(), car.from));
+    }
+
+    /**
+     * Says when the driver has to set off, and when the user will be there at another time than the
+     * driver expects.
+     */
+    private void keepDriverInformed(RideGuide guide, long now) {
+        Trip.Leg car = stage.nextCar;
+        meetingAt = guide.arrival;
+        long late = meetingAt - car.from;
+        String where = Names.stopWithCode(timetable, car.fromStop);
+        String when = IsraelTime.formatTime(meetingAt);
+        boolean isMissed = !car.car.isFlexible && late >= 60;
+        guide.next += (guide.next.length() == 0 ? "The" : ". The")
+                + (isMissed ? " driver is there about " : " driver meets you there about ")
+                + IsraelTime.formatTime(isMissed ? car.from : Math.max(meetingAt, car.from));
+        guide.arrival = stage.arrivalAfter(car, RideStage.outAt(car, meetingAt));
+        if (!car.car.isFlexible) {
+            if (isMissed) {
+                guide.warning = "You'd miss the driver by " + Names.formatMinutes(late) + ". Ask them to wait";
+                if (alertsGiven.add("driver")) {
+                    alert(
+                            "alert",
+                            notificationBase + 5,
+                            "You may miss the driver",
+                            "You'd be at " + where + " at " + when + ", and the car passes around "
+                                    + IsraelTime.formatTime(car.from) + ".");
+                }
+            }
+            return;
+        }
+        if (driverToldAt == 0) {
+            driverToldAt = car.from;
+        }
+        boolean isNews = Math.abs(meetingAt - driverToldAt) >= NEWS_FOR_DRIVER_SECONDS;
+        if (!wasDriverCalled && car.car.secondsToMeet > 0 && now >= meetingAt - car.car.secondsToMeet - 60) {
+            wasDriverCalled = true;
+            driverToldAt = meetingAt;
+            alert(
+                    "alert",
+                    notificationBase + 5,
+                    "The driver should set off now",
+                    "You'll be at " + where + " at " + when + ". It's about "
+                            + Names.formatMinutes(car.car.secondsToMeet) + " for them.");
+        } else if (isNews) {
+            driverToldAt = meetingAt;
+            alert(
+                    "alert",
+                    notificationBase + 5,
+                    "Tell the driver you'll be there at " + when,
+                    where + ", "
+                            + (wasDriverCalled
+                                    ? ""
+                                    : "so they should set off at "
+                                            + IsraelTime.formatTime(meetingAt - car.car.secondsToMeet) + ", ")
+                            + Names.formatMinutes(Math.abs(late)) + (late > 0 ? " later" : " earlier")
+                            + " than planned.");
+        }
+    }
+
     /** Derives the delay of a bus that isn't reporting from the phone's position. */
     private void estimateDelay(double[] here, Location at, long now) {
         List<Trip.Leg> rides = ride.rides();
@@ -1207,6 +1718,7 @@ public class GuideService extends Service {
 
     private void finishRide() {
         trip = null;
+        stage = null;
         impact = null;
         forgetRide(this);
         stopSelf();
@@ -1239,7 +1751,7 @@ public class GuideService extends Service {
     }
 
     private Notification buildNotification(String channel, String title, String text, boolean canPay) {
-        Trip trip = ride;
+        Trip trip = followed;
         double[] goal = ends;
         PendingIntent open = trip == null || timetable == null || goal == null
                 ? PendingIntent.getActivity(
@@ -1289,8 +1801,9 @@ public class GuideService extends Service {
         }
         location.stop();
         AppData.MAIN_THREAD.removeCallbacks(followLoop);
-        if (trip == ride) {
+        if (trip == followed) {
             trip = null;
+            stage = null;
         }
     }
 }

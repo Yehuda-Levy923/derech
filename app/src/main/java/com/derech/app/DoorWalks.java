@@ -61,7 +61,8 @@ final class DoorWalks {
     private int radius;
     private int day;
     private final Map<Integer, Integer> metresByStop = new HashMap<>();
-    // Latitude, longitude and metres of other places within walking distance.
+    // Latitude, longitude and metres of other places within walking distance, or UNKNOWN metres if the
+    // server was asked and there is no way.
     private final List<double[]> places = new ArrayList<>();
 
     private DoorWalks(double lat, double lon) {
@@ -117,6 +118,22 @@ final class DoorWalks {
             }
         }
         return UNKNOWN;
+    }
+
+    /** Whether the server was asked about the walk between two places, even if it found none. */
+    private static boolean wasAsked(DoorWalks door, double[] other) {
+        DoorWalks otherDoor = around(other);
+        return door.hasPlace(Timetable.toX(other[1]), Timetable.toY(other[0]))
+                || otherDoor != null && otherDoor.hasPlace(door.x, door.y);
+    }
+
+    private boolean hasPlace(int otherX, int otherY) {
+        for (double[] place : places) {
+            if (Math.hypot(Timetable.toX(place[1]) - otherX, Timetable.toY(place[0]) - otherY) <= SAME_PLACE_METRES) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The walk between two places in metres, or {@link #UNKNOWN}. */
@@ -194,9 +211,7 @@ final class DoorWalks {
             for (double[] other : places) {
                 if (other != null && other != places[i] && isWalkable(places[i], other)) {
                     others.add(other);
-                    isKnown = isKnown
-                            && metresBetween(known, door.x, door.y, Timetable.toX(other[1]), Timetable.toY(other[0]))
-                                    != UNKNOWN;
+                    isKnown = isKnown && wasAsked(door, other);
                 }
             }
             if (isKnown) {
@@ -250,15 +265,19 @@ final class DoorWalks {
                     continue;
                 }
                 throw e;
+            } catch (IOException e) {
+                if (asked > 0) {
+                    // The closest stops matter most. Without the radius, the rest is asked for next time.
+                    door.radius = 0;
+                    keep(door);
+                }
+                throw e;
             }
             for (int i = 0; i < count; i++) {
                 int index = asked + i - others.size();
-                if (metres[i] == UNKNOWN) {
-                    continue;
-                }
                 if (index < 0) {
                     door.places.add(new double[] {targets[i][0], targets[i][1], metres[i]});
-                } else {
+                } else if (metres[i] != UNKNOWN) {
                     door.metresByStop.put(timetable.stopCode[(int) (long) closestFirst.get(index)], metres[i]);
                 }
             }

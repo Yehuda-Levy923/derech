@@ -1778,7 +1778,7 @@ public class MainActivity extends Activity {
     /** Loads walking routes for the visible results and searches again if any changes a walk. */
     private void loadFootpaths(int generation, List<Trip> found) {
         // A whole day takes longer to search again.
-        int mostRounds = timeMode == BEST_TIME ? 1 : 3;
+        int mostRounds = timeMode == BEST_TIME ? 2 : 3;
         if (!Prefs.useFootpaths(this) || footpathRounds >= mostRounds || this.timetable == null) {
             if (checkingWalks) {
                 checkingWalks = false;
@@ -2404,6 +2404,7 @@ public class MainActivity extends Activity {
             return;
         }
         LiftActivity.from = from;
+        LiftActivity.bus = null;
         LiftActivity.origin = origin;
         LiftActivity.when = timeMode == 0 ? AppData.now() : Math.max(AppData.now(), chosenTime);
         LiftActivity.arriveBy = timeMode == 2;

@@ -87,12 +87,12 @@ public class MapActivity extends BaseActivity {
     static void drawPlan(TileMap map, Timetable timetable, Ui ui, Trip plan, double[] ends, IntList all) {
         for (Trip.Leg leg : plan.legs) {
             int[] points;
-            if (leg.walk) {
+            if (!leg.isBus()) {
                 int fromLat = (int) ((leg.fromStop < 0 ? ends[0] : timetable.stopLat[leg.fromStop] / 1e6) * 1e6);
                 int fromLon = (int) ((leg.fromStop < 0 ? ends[1] : timetable.stopLon[leg.fromStop] / 1e6) * 1e6);
                 int toLat = (int) ((leg.toStop < 0 ? ends[2] : timetable.stopLat[leg.toStop] / 1e6) * 1e6);
                 int toLon = (int) ((leg.toStop < 0 ? ends[3] : timetable.stopLon[leg.toStop] / 1e6) * 1e6);
-                points = Footpaths.pointsOf(timetable, leg, ends);
+                points = leg.walk ? Footpaths.pointsOf(timetable, leg, ends) : null;
                 if (points != null) {
                     int[] withEnds = new int[points.length + 4];
                     withEnds[0] = fromLat;
@@ -104,14 +104,16 @@ public class MapActivity extends BaseActivity {
                 } else {
                     points = new int[] {fromLat, fromLon, toLat, toLon};
                 }
-                map.tracks.add(new TileMap.Track(points, ui.INK, true));
-                if (leg.metres >= 15) {
+                map.tracks.add(new TileMap.Track(points, leg.walk ? ui.INK : ui.ACCENT, true));
+                if (!leg.walk || leg.metres >= 15) {
                     int[] middle = middlePoint(points);
+                    String minutes = Names.formatMinutes(Math.max(60, leg.seconds()));
+                    boolean isGuess = leg.walk && Footpaths.isGuess(timetable, leg, ends);
                     map.labels.add(new TileMap.Label(
                             middle[0] / 1e6,
                             middle[1] / 1e6,
-                            (Footpaths.isGuess(timetable, leg, ends) ? "~" : "")
-                                    + Names.formatMinutes(Math.max(60, leg.seconds()))));
+                            leg.walk ? (isGuess ? "~" : "") + minutes : minutes + " by car",
+                            leg.walk));
                 }
             } else {
                 points = LegTracker.between(timetable, timetable.linePattern[leg.line], leg.board, leg.alight);

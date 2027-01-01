@@ -198,7 +198,7 @@ final class Prefs {
     static void savedRide(Context context, String value) {
         SharedPreferences.Editor editor = preferences(context).edit().putString("ride", value);
         if (value.length() == 0) {
-            editor.remove("rideat").remove("rideend");
+            editor.remove("rideat").remove("rideend").remove("ridecar");
         }
         editor.commit();
     }
@@ -214,6 +214,17 @@ final class Prefs {
                 .putString("rideat", value)
                 .putLong("rideend", end)
                 .commit();
+    }
+
+    /** What is known about the car on a ride, as written by {@link GuideService}. */
+    static String carProgress(Context context) {
+        return preferences(context).getString("ridecar", "");
+    }
+
+    static void carProgress(Context context, String value) {
+        if (!value.equals(carProgress(context))) {
+            preferences(context).edit().putString("ridecar", value).commit();
+        }
     }
 
     static long rideExpiresAt(Context context) {

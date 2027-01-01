@@ -26,6 +26,7 @@ public class DoorWalksTest {
     private int status = 200;
     private int mostPoints = 100;
     private double offRoad = 5;
+    private int silentRequests;
 
     @Before
     public void startServer() throws Exception {
@@ -33,6 +34,10 @@ public class DoorWalksTest {
         server.createContext("/", exchange -> {
             String request = exchange.getRequestURI().toString();
             asked.add(request);
+            if (silentRequests > 0) {
+                silentRequests--;
+                pause();
+            }
             String points = request.replaceFirst("^/table/v1/foot/", "").replaceFirst("\\?.*", "");
             int count = points.split(";").length;
             int code = status != 200 ? status : count > mostPoints ? 400 : 200;
@@ -160,6 +165,41 @@ public class DoorWalksTest {
                 asked.get(0));
         assertFalse(DoorWalks.prepare(timetable, RADIUS, new double[] {31.5002, 35.0}, GOAL));
         assertEquals("a few steps away is the same place", 2, asked.size());
+    }
+
+    @Test
+    public void doesNotAskAgainAboutAWayThatIsNotThere() throws Exception {
+        Timetable timetable = timetable();
+        offRoad = 500;
+        double[] near = {31.51, 35.0};
+        assertTrue(DoorWalks.prepare(timetable, RADIUS, HOME, near));
+        int requests = asked.size();
+
+        assertFalse(DoorWalks.prepare(timetable, RADIUS, HOME, near));
+        assertEquals(requests, asked.size());
+    }
+
+    private static void pause() {
+        try {
+            Thread.sleep(700);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
+    public void asksAgainIfARequestIsNeverAnswered() throws Exception {
+        int[] usual = WalkServer.timeoutMillis;
+        WalkServer.timeoutMillis = new int[] {150, 2000};
+        try {
+            silentRequests = 1;
+            assertTrue(DoorWalks.prepare(timetable(), RADIUS, HOME));
+            assertEquals(2, asked.size());
+            assertEquals(asked.get(0), asked.get(1));
+            assertFalse(WalkServer.isResting());
+        } finally {
+            WalkServer.timeoutMillis = usual;
+        }
     }
 
     @Test

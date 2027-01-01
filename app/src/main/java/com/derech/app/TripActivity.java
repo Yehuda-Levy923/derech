@@ -211,6 +211,7 @@ public class TripActivity extends BaseActivity {
         }
         if (GuideService.previousTrip == ride && GuideService.trip != null) {
             // The trip was replaced in the meantime.
+            ends = GuideService.ends == null ? ends : GuideService.ends;
             replaceTrip(GuideService.trip);
         }
         if (loading) {
@@ -260,7 +261,7 @@ public class TripActivity extends BaseActivity {
                 : null;
         for (int i = 0; i < count && !isDestroyed(); i++) {
             Trip.Leg leg = trip.legs.get(i);
-            if (leg.walk) {
+            if (!leg.isBus() || isBeforeCar(trip, i)) {
                 continue;
             }
             LegTracker.LegTimes times = RideGuide.legTimes(timetable, leg, live, arrivals);
@@ -291,23 +292,31 @@ public class TripActivity extends BaseActivity {
         }
     }
 
+    private static boolean isBeforeCar(Trip trip, int index) {
+        for (int i = index + 1; i < trip.legs.size(); i++) {
+            if (trip.legs.get(i).car != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void render() {
         page.removeAllViews();
         long now = AppData.now();
         LiveFeed live = AppData.freshLiveFeed();
         List<LegTracker.LegTimes> times = new ArrayList<>();
         for (Trip.Leg leg : ride.legs) {
-            times.add(leg.walk ? null : RideGuide.legTimes(timetable, leg, live, arrivals));
+            times.add(!leg.isBus() ? null : RideGuide.legTimes(timetable, leg, live, arrivals));
         }
         long leave = ride.departure();
         long arrive = ride.arrival();
-        if (ride.rideCount() > 0) {
-            int firstLeg = ride.legs.get(0).walk ? 1 : 0;
-            int lastLeg = ride.legs.size() - 1;
-            if (ride.legs.get(lastLeg).walk) {
-                lastLeg--;
-            }
+        int firstLeg = ride.legs.get(0).walk ? 1 : 0;
+        int lastLeg = ride.legs.size() - (ride.legs.get(ride.legs.size() - 1).walk ? 2 : 1);
+        if (firstLeg < times.size() && times.get(firstLeg) != null) {
             leave = times.get(firstLeg).from - (firstLeg == 1 ? ride.legs.get(0).seconds() : 0);
+        }
+        if (lastLeg >= 0 && times.get(lastLeg) != null) {
             arrive = times.get(lastLeg).to
                     + (lastLeg < ride.legs.size() - 1
                             ? ride.legs.get(lastLeg + 1).seconds()
@@ -320,9 +329,7 @@ public class TripActivity extends BaseActivity {
         long in = leave - now;
         String price = Fares.label(this, timetable, ride);
         String sub = Names.formatMinutes(arrive - leave)
-                + (ride.rideCount() == 0
-                        ? " on foot"
-                        : ride.rideCount() == 1 ? ", 1 ride" : ", " + ride.rideCount() + " rides")
+                + describeRides()
                 + (price.length() == 0 ? "" : ", " + price)
                 + (ride.walkMetres() < 15
                         ? ""
@@ -362,6 +369,19 @@ public class TripActivity extends BaseActivity {
             Trip.Leg leg = ride.legs.get(i);
             if (leg.walk) {
                 at += first ? 0 : leg.seconds();
+                continue;
+            }
+            if (leg.car != null) {
+                long late = at - leg.from;
+                if (broken == null && !first && !leg.car.isFlexible && late >= 60 && now < at) {
+                    broken = "The live times say you'd miss the driver at "
+                            + Names.stopWithCode(timetable, leg.fromStop)
+                            + " by "
+                            + Names.formatMinutes(late)
+                            + ".";
+                }
+                at = RideStage.outAt(leg, at);
+                first = false;
                 continue;
             }
             LegTracker.LegTimes legNow = times.get(i);
@@ -409,7 +429,7 @@ public class TripActivity extends BaseActivity {
             }
             page.addView(warning, ui.fillWidth(16, 0, 16, 12));
         }
-        if (ride.rideCount() > 0) {
+        if (ride.rideCount() > 0 || !ride.cars().isEmpty()) {
             boolean soon = leave - now > 150;
             boolean on = GuideService.trip == ride;
             // Following hours in advance would only drain the battery.
@@ -423,7 +443,9 @@ public class TripActivity extends BaseActivity {
                                                 ? "I'm on it: start ride"
                                                 : "Start ride",
                                 view -> {
-                                    onBoard = GuideService.trip != ride && currentRide(legTimes()) == firstRideIndex();
+                                    onBoard = GuideService.trip != ride
+                                            && ride.rideCount() > 0
+                                            && currentRide(legTimes()) == firstRideIndex();
                                     startGuide();
                                 }),
                         ui.fillWidth(16, 0, 16, 8));
@@ -463,10 +485,17 @@ public class TripActivity extends BaseActivity {
                 }
                 continue;
             }
+            if (leg.car != null) {
+                addCar(leg);
+                at = leg.to;
+                first = false;
+                continue;
+            }
             addRide(leg, i, times, first, at, now);
             at = times.get(i).to;
             first = false;
         }
+        boolean isGuess = !ride.cars().isEmpty();
         LinearLayout lastRow = ui.row();
         ui.pad(lastRow, 16, 14, 16, 14);
         TextView arrivalText = ui.text(IsraelTime.formatTime(arrive), 17, ui.INK, Ui.MEDIUM);
@@ -474,6 +503,48 @@ public class TripActivity extends BaseActivity {
         lastRow.addView(arrivalText);
         lastRow.addView(ui.text(to.name, 17, ui.INK, Ui.MEDIUM), Ui.fillWeight());
         page.addView(lastRow);
+        if (isGuess) {
+            page.addView(ui.pad(ui.small("The drive is an estimate without traffic."), 16, 0, 16, 14));
+        }
+    }
+
+    private void addCar(Trip.Leg leg) {
+        LinearLayout card = ui.column();
+        ui.pad(card, 16, 12, 16, 12);
+        LinearLayout in = ui.column();
+        in.addView(ui.text(
+                leg.fromStop < 0 && from.isCurrentLocation
+                        ? "Get in the car where you are"
+                        : "Get in the car at "
+                                + (leg.fromStop < 0 ? from.name : Names.stopWithCode(timetable, leg.fromStop)),
+                17,
+                ui.INK,
+                Ui.MEDIUM));
+        if (leg.car.isFlexible && leg.car.secondsToMeet > 0) {
+            in.addView(ui.text(
+                    "The driver sets off at " + IsraelTime.formatTime(leg.from - leg.car.secondsToMeet),
+                    16,
+                    ui.ACCENT,
+                    Ui.MEDIUM));
+        }
+        in.addView(ui.small("About " + Names.formatMinutes(Math.max(60, leg.seconds())) + " in the car"));
+        card.addView(timeRow(leg.from, in));
+        if (leg.toStop >= 0) {
+            TextView out = ui.text("Get out at " + Names.stopWithCode(timetable, leg.toStop), 17, ui.INK, Ui.MEDIUM);
+            card.addView(timeRow(leg.to, out), ui.fillWidth(0, 10, 0, 0));
+        }
+        page.addView(card);
+        page.addView(ui.divider());
+    }
+
+    private View timeRow(long at, View view) {
+        LinearLayout row = ui.row();
+        row.setGravity(Gravity.TOP);
+        TextView time = ui.text(IsraelTime.formatTime(at), 17, ui.INK, Ui.MEDIUM);
+        time.setMinWidth(ui.timeColumnWidth(78));
+        row.addView(time);
+        row.addView(view, Ui.fillWeight());
+        return row;
     }
 
     private void addWalk(Trip.Leg leg, int index, boolean first, List<LegTracker.LegTimes> times, long at) {
@@ -484,7 +555,8 @@ public class TripActivity extends BaseActivity {
         }
         LinearLayout row = ui.row();
         ui.pad(row, 16, 10, 16, 10);
-        long start = first ? (ride.rideCount() == 0 ? leg.from : times.get(index + 1).from - leg.seconds()) : at;
+        LegTracker.LegTimes next = index + 1 < times.size() ? times.get(index + 1) : null;
+        long start = first ? (next == null ? leg.from : next.from - leg.seconds()) : at;
         TextView label = ui.text(IsraelTime.formatTime(start), 17, ui.INK, Ui.REGULAR);
         label.setMinWidth(ui.timeColumnWidth(78));
         row.addView(label);
@@ -534,8 +606,16 @@ public class TripActivity extends BaseActivity {
                     : spare < 60
                             ? "Less than a minute to change"
                             : Names.formatMinutes(spare) + " to change" + (tight ? ", tight" : "");
-            if (!bad && now < legNow.from) {
-                int previous = index - 1;
+            int previous = index - 1;
+            while (ride.legs.get(previous).walk) {
+                previous--;
+            }
+            boolean isAfterCar = ride.legs.get(previous).car != null;
+            if (isAfterCar && !bad) {
+                status = Names.formatMinutes(Math.max(60, spare)) + " to spare after the ride";
+            }
+            if (!bad && !isAfterCar && now < legNow.from) {
+                previous = index - 1;
                 long walk = 0;
                 while (ride.legs.get(previous).walk) {
                     walk += ride.legs.get(previous--).seconds();
@@ -742,6 +822,19 @@ public class TripActivity extends BaseActivity {
         page.addView(ui.divider());
     }
 
+    private String describeRides() {
+        int buses = ride.rideCount();
+        long inCar = 0;
+        for (Trip.Leg leg : ride.cars()) {
+            inCar += leg.seconds();
+        }
+        if (inCar > 0) {
+            return (buses == 0 ? "" : buses == 1 ? ", 1 bus" : ", " + buses + " buses") + ", "
+                    + Names.formatMinutes(Math.max(60, inCar)) + " by car";
+        }
+        return buses == 0 ? " on foot" : buses == 1 ? ", 1 ride" : ", " + buses + " rides";
+    }
+
     /** What a ride adds to the price of a trip that has several. */
     private String legPrice(int index) {
         int profile = Prefs.fareProfile(this);
@@ -794,7 +887,7 @@ public class TripActivity extends BaseActivity {
 
     private int lastRideIndex() {
         int index = ride.legs.size() - 1;
-        while (index > 0 && ride.legs.get(index).walk) {
+        while (index > 0 && !ride.legs.get(index).isBus()) {
             index--;
         }
         return index;
@@ -804,7 +897,7 @@ public class TripActivity extends BaseActivity {
         List<LegTracker.LegTimes> times = new ArrayList<>();
         LiveFeed live = AppData.freshLiveFeed();
         for (Trip.Leg leg : ride.legs) {
-            times.add(leg.walk ? null : RideGuide.legTimes(timetable, leg, live, arrivals));
+            times.add(!leg.isBus() ? null : RideGuide.legTimes(timetable, leg, live, arrivals));
         }
         return times;
     }
@@ -815,7 +908,7 @@ public class TripActivity extends BaseActivity {
 
     private int firstRideIndex() {
         int index = 0;
-        while (ride.legs.get(index).walk) {
+        while (!ride.legs.get(index).isBus()) {
             index++;
         }
         return index;
@@ -840,7 +933,7 @@ public class TripActivity extends BaseActivity {
         LiveFeed live = AppData.freshLiveFeed();
         List<LegTracker.LegTimes> times = new ArrayList<>();
         for (Trip.Leg leg : ride.legs) {
-            times.add(leg.walk ? null : RideGuide.legTimes(timetable, leg, live, arrivals));
+            times.add(!leg.isBus() ? null : RideGuide.legTimes(timetable, leg, live, arrivals));
         }
         int rideIndex = currentRide(times, now);
         if (rideIndex < 0) {
@@ -851,16 +944,25 @@ public class TripActivity extends BaseActivity {
         render();
         Trip was = ride;
         Trip[] found = {null};
+        // The buses up to the car, if there is one still to come.
+        boolean isToCar = isBeforeCar(was, rideIndex);
+        RideStage stage = isToCar ? RideStage.of(timetable, was, ends, to.name, false) : null;
+        double[] goal = isToCar ? stage.meetingPlace(timetable) : new double[] {ends[2], ends[3]};
         runInBackground(
-                () -> found[0] = Rerouter.fromBus(
-                        timetable,
-                        Prefs.options(this),
-                        liveTrips(timetable, arrivals),
-                        was,
-                        rideIndex,
-                        times.get(rideIndex),
-                        new double[] {ends[2], ends[3]},
-                        now),
+                () -> {
+                    found[0] = Rerouter.fromBus(
+                            timetable,
+                            Prefs.options(this),
+                            liveTrips(timetable, arrivals),
+                            was,
+                            rideIndex,
+                            times.get(rideIndex),
+                            goal,
+                            now);
+                    if (isToCar && found[0] != null) {
+                        found[0] = stage.with(found[0]);
+                    }
+                },
                 () -> {
                     footpathsLoading = false;
                     if (ride != was) {
@@ -955,7 +1057,19 @@ public class TripActivity extends BaseActivity {
                 + IsraelTime.formatTime(ride.departure())
                 + " – "
                 + IsraelTime.formatTime(ride.arrival()));
-        for (Trip.Leg leg : ride.rides()) {
+        for (Trip.Leg leg : ride.legs) {
+            if (leg.car != null) {
+                text.append("\n")
+                        .append(IsraelTime.formatTime(leg.from))
+                        .append(" by car from ")
+                        .append(leg.fromStop < 0 ? from.name : Names.stopWithCode(timetable, leg.fromStop))
+                        .append(leg.toStop < 0 ? "" : ", out at " + Names.stopWithCode(timetable, leg.toStop))
+                        .append(" ")
+                        .append(IsraelTime.formatTime(leg.to));
+            }
+            if (!leg.isBus()) {
+                continue;
+            }
             text.append("\n")
                     .append(IsraelTime.formatTime(leg.from))
                     .append(" ")

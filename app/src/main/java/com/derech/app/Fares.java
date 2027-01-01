@@ -133,7 +133,9 @@ final class Fares {
         int trainStart = -1;
         for (int i = 0; i < trip.legs.size(); i++) {
             Trip.Leg leg = trip.legs.get(i);
-            if (leg.walk) {
+            if (!leg.isBus()) {
+                // Leaving a station ends the train journey.
+                trainStart = leg.walk ? trainStart : -1;
                 continue;
             }
             int route = timetable.routeOf(leg.line);
