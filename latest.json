@@ -1,8 +1,8 @@
 {
-  "code": 21,
-  "name": "2.6",
-  "what": "Real walking times to your first stop and from your last one. A walk that is only a guess now shows ~ and a warning.",
-  "size": 493598,
-  "sha256": "a27de25a2e3937fb06c1a46c6054911b90822f0a180209f77f110b5d3c618fb7",
-  "at": "087e3ae6d277da99a57f5438bfc064465d1da835"
+  "code": 22,
+  "name": "2.7",
+  "what": "Getting a ride: you can now get on later. Say where the driver starts and ends, and it finds where to get in and out.",
+  "size": 501790,
+  "sha256": "a340dc8ef40de5f43b71b84d60cf27d678f90e60f15388c7f5e0bf80c8c79cab",
+  "at": "412964a97c2c128b03c42d703d281339611a213c"
 }
