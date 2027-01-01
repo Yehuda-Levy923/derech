@@ -1,8 +1,8 @@
 {
-  "code": 23,
-  "name": "2.8",
-  "what": "Getting on a ride later: the driver now sets off so the car is there when you are. It tells you when they should leave.",
-  "size": 505886,
-  "sha256": "7b2d5a1c886e2233f6d0c22247111a5abd5636b09cc16ccc9390c0ebd9356073",
-  "at": "9f5dd89c96476283070acc792ef8cadf69a8e286"
+  "code": 24,
+  "name": "2.9",
+  "what": "You can combine features in one trip: start on the bus you're on, add a ride, and go on by bus. It guides you through all of it and shows where a tremp could help.",
+  "size": 522270,
+  "sha256": "e3fa4708ff17524ac4bb61c296e39e9929ba88031bd2244b152d1cd6cc81ec20",
+  "at": "3d36db22125d2314d5dc2a46e3f9a9206ff0b064"
 }
