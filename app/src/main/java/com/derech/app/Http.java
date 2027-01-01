@@ -26,7 +26,7 @@ import javax.net.ssl.X509TrustManager;
 
 /** HTTP helpers. */
 final class Http {
-    static final String USER_AGENT = "Derech/2.6 (Android; personal public transport app)";
+    static final String USER_AGENT = "Derech/2.7 (Android; personal public transport app)";
 
     // The timetable server doesn't send its intermediate certificate. Browsers download it from the address
     // in the server's certificate, but Android doesn't. This does the same, and the completed chain still has
@@ -204,7 +204,7 @@ final class Http {
                                     + " HTTP/1.0\r\nHost: "
                                     + address.getHost()
                                     + "\r\n"
-                                    + "User-Agent: Derech/2.6\r\n"
+                                    + "User-Agent: Derech/2.7\r\n"
                                     + "Connection: close\r\n\r\n")
                             .getBytes("US-ASCII"));
             byte[] all = read(socket.getInputStream(), 1 << 17);

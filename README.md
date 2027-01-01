@@ -39,6 +39,7 @@ After that, Derech tells you when there's a new version, and you tap Update.
 - Follows your ride and tells you when to leave, when the bus is coming and when to get off. If you miss a change, it finds a new route.
 - Opens with the route when you share an address, a map link or a location from another app, or paste a message into the search box. Only the address or the link is looked up, never the rest of the message.
 - Puts a button that opens Moovit on the notification when your bus comes, if you have it, so you can pay.
+- Plans with a ride part of the way: say where the driver starts and ends, and it finds where to get in and where to get out.
 - Shows live buses on a map, and the next departures at any stop, in the app or in a widget.
 - Finds the last way home before Shabbat, holidays and the end of the day.
 
